@@ -1,0 +1,150 @@
+{
+  "archive_sha256": "2c967b9dbc9a9689b1819d4d12b1bbed2195d317b0292fba538be7882b621b1c",
+  "cases": {
+    "N0": {
+      "source": "problem01.pddl",
+      "plan": [
+        "single_peek-a",
+        "subtraction1-c",
+        "return-a",
+        "single_peek-b"
+      ],
+      "generated": 141,
+      "expanded": 39,
+      "epistemic_calls": 141,
+      "epistemic_call_time_avg": 0.10217730496453901,
+      "common_calls": 0,
+      "common_iteration_total": 0,
+      "common_iteration_max": 0,
+      "common_iteration_average": 0,
+      "common_perspective_total": 0,
+      "common_perspective_max": 0,
+      "common_perspective_average": 0,
+      "search_time": 0.039546
+    },
+    "N1": {
+      "source": "problem02.pddl",
+      "plan": [
+        "single_peek-a",
+        "subtraction1-c"
+      ],
+      "generated": 26,
+      "expanded": 7,
+      "epistemic_calls": 26,
+      "epistemic_call_time_avg": 0.13,
+      "common_calls": 0,
+      "common_iteration_total": 0,
+      "common_iteration_max": 0,
+      "common_iteration_average": 0,
+      "common_perspective_total": 0,
+      "common_perspective_max": 0,
+      "common_perspective_average": 0,
+      "search_time": 0.006447
+    },
+    "N2": {
+      "source": "problem03.pddl",
+      "plan": [
+        "single_peek-a",
+        "subtraction1-c",
+        "return-a",
+        "single_peek-b"
+      ],
+      "generated": 141,
+      "expanded": 39,
+      "epistemic_calls": 141,
+      "epistemic_call_time_avg": 0.4269716312056738,
+      "common_calls": 141,
+      "common_iteration_total": 310,
+      "common_iteration_max": 4,
+      "common_iteration_average": 2.198581560283688,
+      "common_perspective_total": 305,
+      "common_perspective_max": 5,
+      "common_perspective_average": 2.1631205673758864,
+      "search_time": 0.086066
+    },
+    "N3": {
+      "source": "problem04.pddl",
+      "plan": [
+        "single_peek-a",
+        "subtraction1-c",
+        "return-a",
+        "single_peek-b"
+      ],
+      "generated": 141,
+      "expanded": 39,
+      "epistemic_calls": 141,
+      "epistemic_call_time_avg": 0.9142907801418441,
+      "common_calls": 446,
+      "common_iteration_total": 835,
+      "common_iteration_max": 4,
+      "common_iteration_average": 1.8721973094170403,
+      "common_perspective_total": 830,
+      "common_perspective_max": 5,
+      "common_perspective_average": 1.8609865470852018,
+      "search_time": 0.150933
+    },
+    "N4": {
+      "source": "problem05.pddl",
+      "plan": [
+        "single_peek-a",
+        "subtraction1-c",
+        "return-a",
+        "single_peek-b"
+      ],
+      "generated": 141,
+      "expanded": 39,
+      "epistemic_calls": 141,
+      "epistemic_call_time_avg": 1.7044397163120568,
+      "common_calls": 971,
+      "common_iteration_total": 1708,
+      "common_iteration_max": 4,
+      "common_iteration_average": 1.7590113285272915,
+      "common_perspective_total": 1703,
+      "common_perspective_max": 5,
+      "common_perspective_average": 1.7538619979402679,
+      "search_time": 0.259082
+    },
+    "N5": {
+      "source": "problem06.pddl",
+      "plan": [
+        "single_peek-a",
+        "return-a",
+        "single_peek-b",
+        "subtraction1-c"
+      ],
+      "generated": 112,
+      "expanded": 31,
+      "epistemic_calls": 112,
+      "epistemic_call_time_avg": 0.41757142857142854,
+      "common_calls": 112,
+      "common_iteration_total": 239,
+      "common_iteration_max": 3,
+      "common_iteration_average": 2.1339285714285716,
+      "common_perspective_total": 228,
+      "common_perspective_max": 4,
+      "common_perspective_average": 2.0357142857142856,
+      "search_time": 0.065123
+    },
+    "N6": {
+      "source": "problem07.pddl",
+      "plan": [
+        "single_peek-b",
+        "return-b",
+        "subtraction1-c",
+        "single_peek-a"
+      ],
+      "generated": 178,
+      "expanded": 50,
+      "epistemic_calls": 178,
+      "epistemic_call_time_avg": 0.4829662921348315,
+      "common_calls": 356,
+      "common_iteration_total": 587,
+      "common_iteration_max": 3,
+      "common_iteration_average": 1.648876404494382,
+      "common_perspective_total": 587,
+      "common_perspective_max": 3,
+      "common_perspective_average": 1.648876404494382,
+      "search_time": 0.117951
+    }
+  }
+}
