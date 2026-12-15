@@ -178,7 +178,7 @@ def run_case(
     before = output_dirs()
     started = time.perf_counter()
     cmd = [
-        "python3",
+        sys.executable,
         "jp/instance_runner.py",
         "-d",
         case.domain_path,
