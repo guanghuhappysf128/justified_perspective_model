@@ -3,6 +3,7 @@ from search import Search
 
 # the search name should be the same as python file name
 class bfsdc(Search):
+    group_check_on_generation = True
 
     def __init__(self, handlers, search_name):
         super().__init__(handlers, search_name)

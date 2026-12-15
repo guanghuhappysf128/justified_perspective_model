@@ -3,6 +3,8 @@ from search import Search
 
 # the search name should be the same as python file name
 class bfs(Search):
+    group_check_on_generation = True
+    group_check_duplicates = False
 
     def __init__(self, handlers, search_name):
         super().__init__(handlers, search_name)
@@ -33,11 +35,6 @@ class bfs(Search):
     # below are the function need to change to test different configration
     def _duplication_check(self,state,sgp_p_dict):
         return True
-        if not ep_state_str in self.visited:
-            self.visited.add(ep_state_str)
-            return True
-        else:
-            return False
         # return True
 
     def _unknown_check(self,succ_node,goal_dict):

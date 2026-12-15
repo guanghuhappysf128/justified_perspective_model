@@ -1,26 +1,35 @@
-import logging
-import datetime
 import csv
-# import resource
+import logging
+import time
+from contextlib import contextmanager
+
 import psutil
-import os
 from pddl_model import Problem
 
-from util import setup_logger, PriorityQueue, GLOBAL_PERSPECTIVE_INDEX,make_hashable
-from util import Entity,EntityType,Condition,ConditionType,EP_formula,Ternary,EPFType,Action
-# import util
+from util import setup_logger, PriorityQueue, make_hashable, parse_ep_query, parse_jp_query
+from util import Entity, EntityType, Condition, ConditionType, Ternary, EPFType
 
-
-# LOGGER_NAME = "forward_search:bfsdc"
 LOGGER_LEVEL = logging.INFO
-# LOGGER_LEVEL = logging.DEBUG
-
 SPLIT_KEY_WORD = "@"
 
+
+class SearchLimit(Exception):
+    """Stop a search or replay without assigning a truth value to an unfinished query."""
+
+
 class Search:
-    def __init__(self,handlers,search_name):
-        self.search_name = search_name      
-        self.logger = setup_logger(search_name,handlers,logger_level=LOGGER_LEVEL) 
+    group_check_on_generation = False
+    group_check_duplicates = True
+
+    def __init__(self, handlers, search_name):
+        self.search_name = search_name
+        self.logger = setup_logger(search_name, handlers, logger_level=LOGGER_LEVEL)
+        self.heuristic = self.goal_counting
+        self.h_weight = 1
+        self.g_weight = 1
+        self._reset()
+
+    def _reset(self):
         self.expanded = 0
         self.goal_checked = 0
         self.generated = 1
@@ -28,20 +37,13 @@ class Search:
         self.pruned_by_unknown = 0
         self.pruned_by_visited = 0
         self.visited = set()
-        self.short_visited = []
-        self.result = dict()
+        self.result = {}
         self.branch_factors = []
         self.filtered_branching_factors = []
-        self.p_path = {}
-        self.heuristic = self.goal_counting
-        self.h_weight = 1
-        self.g_weight = 1
+        self.unknown_goal_name = []
+        self.novelty_dict = {}
+        self.sorted_goal_list = []
         self.max_goal_num = 0
-        self.timeout = None
-        self.memoryout = None
-        self.unknown_goal_name = list()
-        self.novelty_dict = dict()
-        self.sorted_goal_list = list()
 
     class SearchNode:
         def __init__(self,state,remaining_goal_num,perspective_dict,path):
@@ -50,10 +52,9 @@ class Search:
             self.remaining_goal = remaining_goal_num
             self.path = path
 
-    def _h(self,node,problem,p_path):
-        h,es = self.heuristic(node,problem,p_path)
-        return h,es
-    
+    def _h(self, node, goal_dict, problem):
+        return self.heuristic(node, goal_dict, problem)
+
     def _f(self,h,g):
         f = g*self.g_weight+h*self.h_weight
         return f
@@ -70,24 +71,13 @@ class Search:
     
     
     
-    def _duplication_check(self,state,sgp_p_dict):
-        
-        # self.logger.debug(sgp_p_dict.keys())
-        for k, item in sgp_p_dict.items():
-            sgp_p_dict[k] = item[-1]
-        
-        sgp_p_dict.update({GLOBAL_PERSPECTIVE_INDEX:state})
-        
-        hsgp_p_dict = make_hashable(sgp_p_dict)
-        if not hsgp_p_dict in self.visited:
-            self.visited.add(hsgp_p_dict)
-            return True
-        # if not ep_state_str in self.visited:
-        #     self.visited.add(ep_state_str)
-        #     return True
-        # else:
-        #     return False
-        # return True
+    def _duplication_check(self, state, sgp_p_dict):
+        tails = {name: history[-1] for name, history in sgp_p_dict.items()}
+        key = (make_hashable(state), make_hashable(tails))
+        if key in self.visited:
+            return False
+        self.visited.add(key)
+        return True
 
     def _unknown_check(self,succ_node,goal_dict):
         
@@ -101,487 +91,201 @@ class Search:
     def action_filter(self,problem,all_legal_action_name):
         return all_legal_action_name
 
-    #BFS with duplicate check on the state + epistemic formula
-    # for novelty checking purpose, we need to move the goal check process at where the node is generated
-    def searching(self,problem:Problem,time_out:int,memory_out:int):
-        self.timeout = datetime.timedelta(seconds=time_out)
-        self.memoryout = memory_out*1024 
-        self.logger.info("starting searching using [%s]",self.search_name)
-        start_time = datetime.datetime.now()
+    def _check_limits(self, force_memory_check=False):
+        now = time.monotonic()
+        if now >= self.deadline:
+            raise SearchLimit("TIMEOUT")
+        # Group projection loops can call this hook many times per node.
+        if force_memory_check or now >= self.next_memory_check:
+            if self.process.memory_info().rss > self.memoryout * 1024 * 1024:
+                raise SearchLimit("MEMORYOUT")
+            self.next_memory_check = now + 0.05
 
-        self.max_goal_num = len(list(problem.goals.keys()))
-        self.sorted_goal_list = list(problem.goals.keys())
-        # intitalise unknown goal name
-        for key,item in problem.goals.items():
-            goal_condition: Condition = item
-            if goal_condition.condition_type == ConditionType.EP:
-                ep_formula: EP_formula = goal_condition.condition_formula
-                if ep_formula.epf_type == EPFType.EP:
-                    if goal_condition.target_value == Ternary.UNKNOWN:
-                        self.unknown_goal_name.append(key)
-                    # if there is a ! infront of unknown, then the unknown should not be counted
-                    else:
-                        negation_flag = True
-                        for temp_str in ep_formula.ep_query.split(' '):
-                            if temp_str == '!':
-                                negation_flag = not negation_flag
-                            elif temp_str == '$' and negation_flag:
-                                self.unknown_goal_name.append(key)
-        self.logger.debug(f'unknown goal name: {self.unknown_goal_name}')
-                
-        
-        # check whether the initial state is the goal state
-        init_state = problem.initial_state
-        init_path = [(init_state,'')]
-        remaining_goal_num,init_goal_dict,init_p_dict = problem.is_goal(init_path)
-        self.goal_checked +=1
-       
-        # init_epistemic_item_set = dict()
-        
-        init_node = Search.SearchNode(init_state,remaining_goal_num,init_p_dict,init_path)
-        # self.group_eg_dict = self.group_epistemic_goals(problem)
-        # self.landmarks_dict = problem.external.generate_constrain_dict(problem,self.group_eg_dict)
+    def _collect_unknown_goals(self, problem):
+        for key, goal in problem.goals.items():
+            if goal.condition_type != ConditionType.EP or goal.condition_formula.epf_type != EPFType.EP:
+                continue
+            if goal.target_value == Ternary.UNKNOWN:
+                self.unknown_goal_name.append(key)
+                continue
+            positive = True
+            for sign, _, _ in parse_ep_query(goal.condition_formula.ep_query):
+                if sign == "!":
+                    positive = not positive
+                elif sign == "$" and positive:
+                    self.unknown_goal_name.append(key)
+                    break
 
-        open_list = PriorityQueue()
-        h = self._h(init_node,init_goal_dict,problem)
-        g = self._gn(init_node)
-        fn = self._f(h,g)
-        open_list.push(item=init_node, priority=fn)
-        
-        
-        while not open_list.isEmpty():
+    @contextmanager
+    def _bounded_run(self, problem, time_out, memory_out):
+        self._reset()
+        problem.reset_statistics()
+        self.memoryout = memory_out * 1024
+        self.deadline = time.monotonic() + time_out
+        self.next_memory_check = 0
+        self.process = psutil.Process()
+        self.result.update(timeout=time_out, memoryout=self.memoryout, plan=[])
+        self.max_goal_num = len(problem.goals)
+        self.sorted_goal_list = list(problem.goals)
+        self._collect_unknown_goals(problem)
 
-            _ , _, current_node = open_list.pop_full()
-            state = current_node.state
-            sg_p_dict = current_node.perspective_dict
-            path = current_node.path
-            actions = [ a  for s,a in path]
-            actions = actions[1:]
+        model = problem.epistemic_model
+        model.common_stats = dict.fromkeys(model.common_stats, 0)
+        previous_check = model.check_limits
+        model.check_limits = self._check_limits
+        try:
+            yield
+            self._check_limits(force_memory_check=True)
+        except SearchLimit as limit:
+            self.result.update(running=str(limit), plan=[])
+        finally:
+            model.check_limits = previous_check
 
-            # if len(path) > 3:
-            #     exit()
-            self.logger.debug("path: %s",actions)
-
-            goal_checking = (0 == current_node.remaining_goal)
-            if goal_checking:
-                # self.logger.info(path)
-                actions = [ a  for s,a in path]
-                actions = actions[1:]
-                self.logger.info(f'plan is: {actions}')
-                self.logger.info(f'Goal found')
-                self.result.update({'solvable': True})
-                self.result.update({'running': "SUCC"})
-                self.result.update({'plan':actions})
-                self.result.update({'path_length':len(actions)})
-                self.result.update({'timeout':self.timeout.seconds})
-                self.result.update({'memoryout':self.memoryout})
-                self._finalise_result(problem)
-                return self.result
-
-            current_time = datetime.datetime.now()
-            delta_time = current_time - start_time
-            process = psutil.Process(os.getpid())
-
-            # Get the memory usage (in bytes)
-            memory_info = process.memory_info()
-            current_memory_usage = memory_info.rss  # resident set size in bytes
-
-            # Convert bytes to MB for easier interpretation
-            usage = current_memory_usage / (1024 * 1024)
-
-            if delta_time > self.timeout:
-                actions = [ a  for s,a in path]
-                actions = actions[1:]
-                self.logger.info(f'Problem cannot be solved in the given time ({self.timeout.seconds}).')
-                self.result.update({'plan':[]})
-                self.result.update({'path_length':len(actions)})
-                self.result.update({'solvable': False})
-                self.result.update({'running': "TIMEOUT"})
-                self.result.update({'timeout':self.timeout.seconds})
-                self.result.update({'memoryout':self.memoryout})
-                self._finalise_result(problem)
-                return self.result
-            elif usage > self.memoryout:
-                actions = [ a  for s,a in path]
-                actions = actions[1:]
-                self.logger.info(f'Problem cannot be solved in the given memory ({self.memoryout}MB).')
-                self.result.update({'plan':[]})
-                self.result.update({'path_length':len(actions)})
-                self.result.update({'solvable': False})
-                self.result.update({'running': "MEMORYOUT"})
-                self.result.update({'timeout':self.timeout.seconds})
-                self.result.update({'memoryout':self.memoryout})
-                self._finalise_result(problem)
-                return self.result
-
-            all_legal_actions,sgp_p_dict = problem.get_all_legal_actions(state,path,sg_p_dict)
-            
-            all_legal_action_name = list(all_legal_actions.keys())
-            all_legal_action_name.sort()
-            # filtered_action_name = self.action_filter(problem,all_legal_action_name)
-
-            
-            self.logger.debug(sgp_p_dict.keys())
-            self.logger.debug(sgp_p_dict)
-            self.logger.debug(all_legal_actions.keys())
-            self.logger.debug("action generated: %s",all_legal_action_name)
-            
-            if self._duplication_check(state,sgp_p_dict):
-                # self.logger.debug("path [%s] get in visited",actions)
-                # self.logger.debug("ep_state_str is [%s]",ep_state_str)
-                self.expanded +=1
-                self.branch_factors.append(len(all_legal_action_name))
-                temp_successor = 0
-                temp_actions = []
-                for action_name in all_legal_action_name:
-                    action :Action = all_legal_actions[action_name]
-                # for action_name,action in all_legal_actions.items():
-                    self.logger.debug("action [%s] passed the precondition check", action_name)
-                    # passed the precondition
-                    succ_state = problem.generate_successor(state, action,path)
-                    if not succ_state == None:
-                        
-                        new_path = path + [(succ_state,action_name)]
-                        remaining_goal_num,goal_dict,g_p_dict = problem.is_goal(new_path)
-                        self.goal_checked+=1
-                        # print(action_name)
-                        succ_node = self.SearchNode(succ_state,remaining_goal_num,g_p_dict,new_path)
-
-                        if self._unknown_check(succ_node,goal_dict):
-                            self.generated += 1
-                            h = self._h(succ_node,goal_dict,problem)
-                            g = self._gn(succ_node)
-                            fn = self._f(h,g)
-                            
-
-                            self.logger.debug("heuristic is: %d" % (h))
-                            g = self._gn(succ_node)
-                            self.logger.debug("gn is: %d" % (g))
-                            self.logger.debug("remaining is: %d" % (succ_node.remaining_goal))
-                            self.logger.debug("fn is: %d" % (fn))
-                            
-                            open_list.push(item=succ_node, priority=fn)
-                            temp_successor +=1
-                            temp_actions.append(action_name)
-                        else:
-                            self.pruned_by_unknown +=1
-                            
-                    else:
-                        self.logger.debug("successor node been pruned due to exceeds the function range",action_name)
-                self.logger.debug('successor: [%s] with actions [%s]',temp_successor,temp_actions)
-            else:
-                self.pruned_by_visited += 1
-                # print(self.pruned_by_visited)
-                self.logger.debug("path [%s] already visited",actions)
-            # self.logger.debug(open_list.count)
-            
-        self.logger.info(f'Problem is not solvable')
-        self.result.update({'plan':[]})
-        self.result.update({'path_length':0})
-        self.result.update({'solvable': False})
-        self.result.update({'timeout':self.timeout.seconds})
-        self.result.update({'memoryout':self.memoryout})
+        self.result["solvable"] = self.result["running"] == "SUCC"
+        self.result["path_length"] = len(self.result["plan"])
         self._finalise_result(problem)
-        self.logger.debug(self.result)
+
+    def searching(self, problem: Problem, time_out: int, memory_out: int, max_depth=None):
+        if max_depth is not None and max_depth < 0:
+            raise ValueError("max_depth must be nonnegative")
+        with self._bounded_run(problem, time_out, memory_out):
+            self.result["max_depth"] = max_depth
+            self._check_limits()
+            self.result["running"] = self._search(problem, max_depth)
         return self.result
 
-    def validating(self,plan,problem:Problem,time_out:int,memory_out:int,save_belief:str=None,schemas=None):
-        self.timeout = datetime.timedelta(seconds=time_out)
-        self.memoryout = memory_out*1024 
-        self.logger.info("starting searching using [%s]",self.search_name)
-        start_time = datetime.datetime.now()
+    def _search(self, problem, max_depth):
+        path = [(problem.initial_state, "")]
+        remaining, goals, perspectives = problem.is_goal(path)
+        self.goal_checked += 1
+        root = self.SearchNode(problem.initial_state, remaining, perspectives, path)
+        frontier = PriorityQueue()
+        frontier.push(root, self._f(self._h(root, goals, problem), self._gn(root)))
+        depth_limited = False
 
-        self.max_goal_num = len(list(problem.goals.keys()))
-        # intitalise unknown goal name
-        for key,item in problem.goals.items():
-            goal_condition: Condition = item
-            if goal_condition.condition_type == ConditionType.EP:
-                ep_formula: EP_formula = goal_condition.condition_formula
-                if ep_formula.epf_type == EPFType.EP:
-                    if goal_condition.target_value == Ternary.UNKNOWN:
-                        self.unknown_goal_name.append(key)
-                    # if there is a ! infront of unknown, then the unknown should not be counted
-                    else:
-                        negation_flag = True
-                        for temp_str in ep_formula.ep_query.split(' '):
-                            if temp_str == '!':
-                                negation_flag = not negation_flag
-                            elif temp_str == '$' and negation_flag:
-                                self.unknown_goal_name.append(key)
-        self.logger.debug(f'unknown goal name: {self.unknown_goal_name}')
-                
-        
-        # check whether the initial state is the goal state
-        init_state = problem.initial_state
-        init_path = [(init_state,'')]
-        remaining_goal_num,init_goal_dict,init_p_dict = problem.is_goal(init_path)
-        self.goal_checked +=1
-       
-        # init_epistemic_item_set = dict()
-        
-        init_node = Search.SearchNode(init_state,remaining_goal_num,init_p_dict,init_path)
-        # self.group_eg_dict = self.group_epistemic_goals(problem)
-        # self.landmarks_dict = problem.external.generate_constrain_dict(problem,self.group_eg_dict)
+        while not frontier.isEmpty():
+            self._check_limits()
+            node = frontier.pop()
+            if node.remaining_goal == 0:
+                self.result["plan"] = [name for _, name in node.path[1:]]
+                self.logger.info("Goal found. Plan is %s", self.result["plan"])
+                return "SUCC"
+            if max_depth is not None and len(node.path) - 1 >= max_depth:
+                depth_limited = True
+                continue
 
-        open_list = PriorityQueue()
-        h = self._h(init_node,init_goal_dict,problem)
-        g = self._gn(init_node)
-        fn = self._f(h,g)
-        open_list.push(item=init_node, priority=fn)
-        
-        
-        while not open_list.isEmpty():
-
-            _ , _, current_node = open_list.pop_full()
-            state = current_node.state
-            sg_p_dict = current_node.perspective_dict
-            path = current_node.path
-            actions = [ a  for s,a in path]
-            actions = actions[1:]
-
-
-            # if save_belief:
-            #     belief_keys = [key for key in sg_p_dict.keys() if "o [" not in key]
-            #     belief_data = []
-
-            #     # Collect all possible keys that appear in any belief world
-            #     all_world_keys = set()
-            #     for key in belief_keys:
-            #         for idx, world in enumerate(sg_p_dict[key]):
-            #             for k in world.keys():
-            #                 if not schemas or any(s in k for s in schemas):
-            #                     all_world_keys.add(k)
-
-
-            #     # Sort for consistency
-            #     all_world_keys = sorted(all_world_keys)
-
-            #     # Build rows
-            #     for belief_key in belief_keys:
-            #         for i, world in enumerate(sg_p_dict[belief_key]):
-            #             row = {"Belief Key": belief_key, "World Index": i}
-            #             for k in all_world_keys:
-            #                 if not schemas or any(s in k for s in schemas):
-            #                     v = world.get(k, "")
-            #                     if hasattr(v, "name"):
-            #                         v = v.name
-            #                     elif not isinstance(v, str):
-            #                         v = str(v)
-            #                     row[k] = v
-            #             belief_data.append(row)
-
-            #     # Write to CSV
-            #     with open(save_belief, mode='w', newline='') as file:
-            #         fieldnames = ["Belief Key", "World Index"] + all_world_keys
-            #         writer = csv.DictWriter(file, fieldnames=fieldnames)
-            #         writer.writeheader()
-            #         for row in belief_data:
-            #             writer.writerow(row)
-
-            #     print(f"Saved belief data to {save_belief}")
-                
-
-            # if len(path) > 8:
-            #     raise ValueError("exceed length")
-            self.logger.debug("path: %s",actions)
-            self.logger.debug(current_node.remaining_goal)
-            goal_checking = (0 == current_node.remaining_goal)
-            if goal_checking:
-                #print("goal found")
-                # self.logger.info(path)
-                actions = [ a  for s,a in path]
-                actions = actions[1:]
-                self.logger.info(f'plan is: {actions}')
-                self.logger.info(f'Goal found')
-                self.result.update({'solvable': True})
-                self.result.update({'plan':actions})
-                self.result.update({'path_length':len(actions)})
-                self.result.update({'timeout':self.timeout.seconds})
-                self.result.update({'memoryout':self.memoryout})
-                self._finalise_result(problem)
-                if_valid = True
-                # if if_valid:
-                #     print("goal found")
-                # else:
-                #     print("The input plan not valid")
-                # return self.result
-
-            current_time = datetime.datetime.now()
-            delta_time = current_time - start_time
-            process = psutil.Process(os.getpid())
-
-            # Get the memory usage (in bytes)
-            memory_info = process.memory_info()
-            current_memory_usage = memory_info.rss  # resident set size in bytes
-
-            # Convert bytes to MB for easier interpretation
-            usage = current_memory_usage / (1024 * 1024)
-
-            if delta_time > self.timeout:
-                actions = [ a  for s,a in path]
-                actions = actions[1:]
-                self.logger.info(f'Problem cannot be solved in the given time ({self.timeout.seconds}).')
-                self.result.update({'plan':[]})
-                self.result.update({'path_length':len(actions)})
-                self.result.update({'solvable': False})
-                self.result.update({'running': "TIMEOUT"})
-                self.result.update({'timeout':self.timeout.seconds})
-                self.result.update({'memoryout':self.memoryout})
-                self._finalise_result(problem)
-                if if_valid:
-                    print("goal found")
-                else:
-                    print("The input plan not valid")
-                return self.result
-            elif usage > self.memoryout:
-                actions = [ a  for s,a in path]
-                actions = actions[1:]
-                self.logger.info(f'Problem cannot be solved in the given memory ({self.memoryout}MB).')
-                self.result.update({'plan':[]})
-                self.result.update({'path_length':len(actions)})
-                self.result.update({'solvable': False})
-                self.result.update({'running': "MEMORYOUT"})
-                self.result.update({'timeout':self.timeout.seconds})
-                self.result.update({'memoryout':self.memoryout})
-                self._finalise_result(problem)
-                # if if_valid:
-                #     print("goal found")
-                # else:
-                #     print("The input plan not valid")
-                return self.result
-
-            all_legal_actions,sgp_p_dict = problem.get_all_legal_actions(state,path,sg_p_dict)#########keep
-
-            all_legal_action_name = list(all_legal_actions.keys())
-            all_legal_action_name.sort()
-            filtered_action_name = self.action_filter(problem,all_legal_action_name)############
-            if len(path) - 1 >= len(plan):
-                if_valid = False
-                break
-            
-            # print(plan[len(path)-1])
-            # print(filtered_action_name)
-            pass_action_filter = True
-            if plan[len(path)-1] in filtered_action_name:
-                filtered_action_name = [plan[len(path)-1]]
-            else:
-                if_valid = False
-                pass_action_filter = False
-
-                #print("The input plan not valid")
-
-            # print(filtered_action_name)
-            # print("-------------")
-            # print(filtered_action_name,plan[len(path)-1],len(path))
-            
-            self.logger.debug(sgp_p_dict.keys())
-            self.logger.debug(sgp_p_dict)
-            self.logger.debug("action generated: %s",all_legal_actions.keys())
-            
-            if pass_action_filter and self._duplication_check(state,sgp_p_dict):
-                # self.logger.debug("path [%s] get in visited",actions)
-                # self.logger.debug("ep_state_str is [%s]",ep_state_str)
-                self.expanded +=1
-                self.branch_factors.append(len(list(all_legal_actions.keys())))
-                temp_successor = 0
-                temp_actions = []
-                for action_name in filtered_action_name:
-                    action :Action = all_legal_actions[action_name]
-                # for action_name,action in all_legal_actions.items():
-                    self.logger.debug("action [%s] passed the precondition check", action_name)
-                    # passed the precondition
-                    succ_state = problem.generate_successor(state, action,path)
-                    # print(succ_state)
-                    if not succ_state == None:
-                        
-                        new_path = path + [(succ_state,action_name)]
-                        remaining_goal_num,goal_dict,g_p_dict = problem.is_goal(new_path)
-                        self.goal_checked+=1
-                        succ_node = self.SearchNode(succ_state,remaining_goal_num,g_p_dict,new_path)
-
-                        if self._unknown_check(succ_node,goal_dict):
-                            self.generated += 1
-                            h = self._h(succ_node,goal_dict,problem)
-                            g = self._gn(succ_node)
-                            fn = self._f(h,g)
-                            
-
-                            self.logger.debug("heuristic is: %d" % (h))
-                            g = self._gn(succ_node)
-                            self.logger.debug("gn is: %d" % (g))
-                            self.logger.debug("remaining is: %d" % (succ_node.remaining_goal))
-                            
-                            open_list.push(item=succ_node, priority=fn)
-                            temp_successor +=1
-                            temp_actions.append(action_name)
-                        else:
-                            self.pruned_by_unknown +=1
-                            
-                    else:
-                        self.logger.debug("successor node been pruned due to exceeds the function range: %s",action_name)
-                self.logger.debug('successor: [%s] with actions [%s]',temp_successor,temp_actions)
-            else:
+            actions, perspectives = problem.get_all_legal_actions(
+                node.state, node.path, node.perspective_dict
+            )
+            if not problem.has_group_queries and not self._duplication_check(node.state, perspectives):
                 self.pruned_by_visited += 1
-                # print(self.pruned_by_visited)
-                self.logger.debug("path [%s] already visited",actions)
-            # self.logger.debug(open_list.count)
+                continue
 
+            self.expanded += 1
+            self.branch_factors.append(len(actions))
+            # Histories agree iff their prefixes and their last worlds agree.
+            # The root is unique. Expanding each prefix once and merging equal
+            # siblings thus deduplicates complete state histories by induction.
+            # Actions have no separate observation beyond their state effects.
+            merge = problem.has_group_queries and self.group_check_duplicates
+            siblings = set() if merge else None
+            for name in sorted(actions):
+                self._check_limits()
+                state = problem.generate_successor(node.state, actions[name], node.path)
+                if state is None:
+                    continue
+                if siblings is not None:
+                    world = make_hashable(state)
+                    if world in siblings:
+                        self.pruned_by_visited += 1
+                        continue
+                    siblings.add(world)
+                path = node.path + [(state, name)]
+                remaining, goals, perspectives = problem.is_goal(path)
+                self.goal_checked += 1
+                successor = self.SearchNode(state, remaining, perspectives, path)
+                # A group goal can regain UNKNOWN after an intermediate step.
+                if not problem.has_group_queries and not self._unknown_check(successor, goals):
+                    self.pruned_by_unknown += 1
+                    continue
+                self.generated += 1
+                # Unit-cost FIFO BFS generates all shorter paths first.
+                if problem.has_group_queries and self.group_check_on_generation and remaining == 0:
+                    self.result["plan"] = [action for _, action in path[1:]]
+                    return "SUCC"
+                priority = self._f(self._h(successor, goals, problem), self._gn(successor))
+                frontier.push(successor, priority)
+
+        return "DEPTH_LIMIT" if depth_limited else "UNSOLVED"
+
+    def validating(self, plan, problem: Problem, time_out: int, memory_out: int,
+                   save_belief: str = None, schemas=None):
+        """Replay every action, then test the final state, without search pruning."""
+        with self._bounded_run(problem, time_out, memory_out):
+            self._check_limits()
+            self.result["running"] = self._replay(list(plan), problem, save_belief, schemas)
+        status = self.result["running"]
+        self.result["valid"] = (status == "SUCC") if status in ("SUCC", "INVALID") else None
+        return self.result
+
+    def _replay(self, plan, problem, save_belief, schemas):
+        state = problem.initial_state
+        path = [(state, "")]
+        for step, name in enumerate(plan, start=1):
+            self._check_limits()
+            actions, _ = problem.get_all_legal_actions(state, path, {})
+            self.expanded += 1
+            self.branch_factors.append(len(actions))
+            if name not in actions:
+                self.result.update(failed_step=step, reason=f"Illegal action {name!r}")
+                return "INVALID"
+            state = problem.generate_successor(state, actions[name], path)
+            if state is None:
+                self.result.update(failed_step=step, reason=f"No legal successor for {name!r}")
+                return "INVALID"
+            self.generated += 1
+            path.append((state, name))
+
+        self._check_limits()
+        model = problem.epistemic_model
+        previous_results = model.ep_results
+        model.ep_results = {}
+        try:
+            remaining, goals, perspectives = problem.is_goal(path)
+            self.result["goal_values"] = {key: value.name for key, value in model.ep_results.items()}
+        finally:
+            model.ep_results = previous_results
+        self.result["goal_results"] = goals
+        self.goal_checked += 1
         if save_belief:
-            belief_keys = [key for key in sg_p_dict.keys() if "o [" not in key]
-            belief_data = []
+            # Include named precondition perspectives as well as goal perspectives.
+            _, perspectives = problem.get_all_legal_actions(state, path, perspectives)
+            self._save_beliefs(perspectives, save_belief, schemas)
+        if remaining:
+            self.result["reason"] = "The final state does not satisfy all goals"
+            return "INVALID"
+        self.result["plan"] = plan
+        return "SUCC"
 
-            # Collect all possible keys that appear in any belief world
-            all_world_keys = set()
-            for key in belief_keys:
-                for idx, world in enumerate(sg_p_dict[key]):
-                    for k in world.keys():
-                        if not schemas or any(s in k for s in schemas):
-                            all_world_keys.add(k)
-
-
-            # Sort for consistency
-            all_world_keys = sorted(all_world_keys)
-
-            # Build rows
-            for belief_key in belief_keys:
-                for i, world in enumerate(sg_p_dict[belief_key]):
-                    row = {"Belief Key": belief_key, "World Index": i}
-                    for k in all_world_keys:
-                        if not schemas or any(s in k for s in schemas):
-                            v = world.get(k, "")
-                            if hasattr(v, "name"):
-                                v = v.name
-                            elif not isinstance(v, str):
-                                v = str(v)
-                            row[k] = v
-                    belief_data.append(row)
-
-            # Write to CSV
-            with open(save_belief, mode='w', newline='') as file:
-                fieldnames = ["Belief Key", "World Index"] + all_world_keys
-                writer = csv.DictWriter(file, fieldnames=fieldnames)
-                writer.writeheader()
-                for row in belief_data:
+    def _save_beliefs(self, perspectives, filename, schemas):
+        histories = {key: value for key, value in perspectives.items() if "o [" not in key}
+        variables = sorted({
+            name
+            for history in histories.values()
+            for world in history
+            for name in world
+            if not schemas or any(schema in name for schema in schemas)
+        })
+        with open(filename, "w", newline="") as output:
+            writer = csv.DictWriter(output, fieldnames=["Belief Key", "World Index", *variables])
+            writer.writeheader()
+            for key, history in histories.items():
+                for index, world in enumerate(history):
+                    row = {"Belief Key": key, "World Index": index}
+                    for name in variables:
+                        value = world.get(name, "")
+                        row[name] = getattr(value, "name", value)
                     writer.writerow(row)
-
-            print(f"Saved belief data to {save_belief}")
-        
-        self.logger.info(f'Problem is not solvable') #
-        self.result.update({'plan':[]})
-        self.result.update({'path_length':0})
-        self.result.update({'solvable': False})
-        self.result.update({'timeout':self.timeout.seconds})
-        self.result.update({'memoryout':self.memoryout})
-        self._finalise_result(problem)
-        self.logger.debug(self.result)
-        # if if_valid:
-        #     print("goal found")
-        # else:
-        #     print("The input plan not valid")
-
-        return self.result
-    
-    
 
     def _finalise_result(self,problem:Problem):
         # logger output
@@ -640,68 +344,40 @@ class Search:
         self.result.update({'problem_path':problem.problem_path})
 
         max_depth = 0
-
         goal_agents = set()
-        
-        for epistemic_condition_name in epistemic_goal_list:
-            epistemic_condition: Condition = problem.goals[epistemic_condition_name]
-            ep_formula: EP_formula = epistemic_condition.condition_formula
-            temp_depth = ep_formula.ep_query.count('[')
-            if temp_depth > max_depth:
-                max_depth = temp_depth
-            query_prefix_list = ep_formula.ep_query.split(' ')
-            for temp_str in query_prefix_list:
-                if '[' in temp_str:
-                    temp_agent_str = temp_str[1:-1]
-                    temp_agent_list = temp_agent_str.split(',')
-                    for agent_id in temp_agent_list:
-                        goal_agents.add(agent_id)
-        # for key,item in problem.goals.epistemic_dict.items():
-        #     temp_depth = key.count('[')
-        #     if temp_depth > max_depth:
-        #         max_depth = temp_depth
-        #     if item.query_prefix[0] == "$":
-        #         num_of_unknown_goals +=1
-        #     query_prefix_list = item.query_prefix.split(' ')
-        #     for temp_str in query_prefix_list:
-        #         if '[' in temp_str:
-        #             temp_agent_str = temp_str[1:-1]
-        #             temp_agent_list = temp_agent_str.split(',')
-        #             for agent_id in temp_agent_list:
-        #                 goal_agents.add(agent_id)
-        num_of_unknown_goals = len(self.unknown_goal_name)
-        self.result.update({'max_goal_depth':max_depth})
-        self.result.update({'num_of_unknown_goals':num_of_unknown_goals})
-        self.result.update({'num_of_goal_agents':len(goal_agents)})
-        self.result.update({'goal_agents':list(goal_agents)})
+        for key in epistemic_goal_list:
+            formula = problem.goals[key].condition_formula
+            parse = parse_ep_query if formula.epf_type == EPFType.EP else parse_jp_query
+            layers = parse(formula.ep_query)
+            max_depth = max(max_depth, len(layers))
+            for _, _, members in layers:
+                goal_agents.update(members)
+        self.result.update(
+            max_goal_depth=max_depth, num_of_unknown_goals=len(self.unknown_goal_name),
+            num_of_goal_agents=len(goal_agents), goal_agents=sorted(goal_agents),
+        )
 
         agents= set()
         for k,item in problem.entities.items():
             entity : Entity = item
             if entity.entity_type == EntityType.AGENT:
                 agents.add(k)
-        self.result.update({'agents':list(agents)})
+        self.result.update({'agents': sorted(agents)})
         self.result.update({'num_of_agents':len(agents)})
         
         ## added for common perspective iterations
-        common_iteration_list = problem.epistemic_model.common_iteration_list
-        num_common_call = 0
-        all_common_iteration = 0
-        max_common_iteration = 0
-        average_common_iteration = 0
-        if not common_iteration_list == list():
-            num_common_call = len(common_iteration_list)
-            all_common_iteration = sum(common_iteration_list)
-            max_common_iteration = max(common_iteration_list)
-            average_common_iteration = all_common_iteration/(num_common_call*1.0)
-        self.logger.info(f'[number of common perspective generated]: {num_common_call}')
-        self.logger.info(f'[number of all iterations used when generating common perspectives]: {all_common_iteration}')
-        self.logger.info(f'[number of max iterations used when generating common perspectives]: {max_common_iteration}')
-        self.logger.info(f'[number of average iterations used when generating common perspectives]: {average_common_iteration}')
-        self.result.update( {'common_calls':num_common_call})
-        self.result.update( {'common_total':all_common_iteration})
-        self.result.update( {'common_max':max_common_iteration})
-        self.result.update( {'common_average':average_common_iteration})
+        stats = problem.epistemic_model.common_stats
+        calls = stats["calls"]
+        self.result.update(
+            common_calls=calls,
+            common_computations=stats["computations"],
+            common_total=stats["rounds_total"],
+            common_max=stats["rounds_max"],
+            common_average=stats["rounds_total"] / calls if calls else 0,
+            common_size_total=stats["size_total"],
+            common_size_max=stats["size_max"],
+            common_size_average=stats["size_total"] / calls if calls else 0,
+        )
 
         avg_branching_factors = 0
         max_branching_factors = 0
