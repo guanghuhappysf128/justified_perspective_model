@@ -24,7 +24,7 @@ from util import setup_logger,find_each_section,remove_quotes
 from util import Type,FunctionSchema,Parameters,EffectType,Effect,UpdateType,ActionSchema,EntityType,Entity
 from util import VALUE_TYPE,value_type_dict,RULE_TYPE,rule_type_dict
 from util import Function,Rule,EP_formula,EPFType,Condition,ConditionType,Ternary,condition_operator_dict
-from util import special_value
+from util import NONE_VALUE, parse_ep_query, parse_jp_query, special_value
 
 EFFECT_TYPE_DICT = {
     "increase": EffectType.INCREASE,
@@ -414,117 +414,17 @@ class PDDLParser:
         goal_proposition_str_list = find_each_section(goal_str)
         self.logger.debug(goal_proposition_str_list)
         goals : typing.Dict[str,Condition] = {}
-        for goal_proposition_str in goal_proposition_str_list:
-            goal_condition_name = goal_proposition_str
-            self.logger.debug(goal_proposition_str)
-            goal_proposition_str = goal_proposition_str[1:-1:]
-            self.logger.debug(goal_proposition_str)
-            operator_str = goal_proposition_str.split(" ")[0]
-            new_condition = Condition()
-            if not operator_str in condition_operator_dict.keys():
-                raise ValueError("Error when parsing goal [%s] (it should start with a valid operator)",goal_proposition_str)
-            new_condition.condition_operator = condition_operator_dict[operator_str] 
-            value_str = goal_proposition_str.split(" ")[-1]
-            goal_content_str = goal_proposition_str[len(operator_str)+2:-len(value_str)-2:]
-            # self.logger.debug(goal_content_str)
-            if "@jp" in goal_proposition_str:
-                goal_proposition_str = goal_proposition_str[4:-1:]
-                new_condition.condition_type = ConditionType.EP
-                new_condition.target_value = self.str2value(value_type,value_str)
-                jp_content_list = find_each_section(goal_proposition_str)
-                if not len(jp_content_list) == 2:
-                    raise ValueError("jp goal should have 2 components: %s",jp_content_list)
-                self.logger.debug(jp_content_list)
-                new_jp_formula = EP_formula()
-                new_jp_formula.ep_variable = jp_content_list[1][1:-1:]
-                new_jp_formula.ep_query = jp_content_list[0][2:-2]
-                new_jp_formula.epf_type = EPFType.JP
-                new_condition.condition_formula = new_jp_formula
-            elif "@ep" in goal_proposition_str:
-
-                goal_proposition_str = goal_proposition_str[4::]
-                ep_content = find_each_section(goal_proposition_str)
-                if not len(ep_content) == 2:
-                    raise ValueError("epistemic goal should have 2 components: %s",ep_content)
-                new_ep_formula = EP_formula()
-                new_ep_formula.ep_formula_str = goal_proposition_str
-                new_ep_formula.epf_type = EPFType.EP
-                new_ep_formula.ep_query = ep_content[0][2:-2:]
-                varphi_str = ep_content[1][1:-1:]
-                varphi_list = varphi_str.split(" ")
-                varphi_operator_str = varphi_list[0]
-                if not varphi_operator_str in condition_operator_dict.keys():
-                    raise ValueError("Error when parsing goal [%s] (it should start with a valid operator)",goal_proposition_str)
-                varphi_value_str = varphi_list[-1]
-                self.logger.debug(varphi_str)
-                self.logger.debug(varphi_value_str)
-                varphi_content_str = varphi_str[len(varphi_operator_str)+2:-len(varphi_value_str)-2:]
-                self.logger.debug(varphi_content_str)
-                function_schema_name = functions[varphi_content_str].function_schema_name
-                value_type = function_schemas[function_schema_name].value_type
-                self.logger.debug(varphi_content_str)
-                varphi_value = self.str2value(value_type,varphi_value_str)
-                varphi = Condition()
-                varphi.condition_operator = condition_operator_dict[varphi_operator_str]
-                varphi.target_value = varphi_value
-                varphi.condition_type = ConditionType.ONTIC
-                varphi.condition_variable = varphi_content_str
-                new_ep_formula.ep_varphi = varphi
-                new_condition.condition_type = ConditionType.EP
-                if value_str == "ep.true":
-                    new_condition.target_value = Ternary.TRUE
-                elif value_str == "ep.false":
-                    new_condition.target_value = Ternary.FALSE
-                elif value_str == "ep.unknown":
-                    new_condition.target_value = Ternary.UNKNOWN
-                else:
-                    ternary_name_list = [n.name for n in Ternary] 
-                    raise ValueError("Ternary value type %s does not exist in %s when generate goal: %s",value_str,ternary_name_list,goal_proposition_str)
-                new_condition.condition_formula = new_ep_formula
-            else:
-                new_condition.condition_type = ConditionType.ONTIC
-                new_condition.condition_variable = goal_content_str
-
-                function_schema_name = functions[goal_content_str].function_schema_name
-                value_type = function_schemas[function_schema_name].value_type
-                new_condition.target_value = self.str2value(value_type,value_str)
-            goals.update({goal_condition_name:new_condition})
-                # self.logger.debug(goal_proposition_str)
-                # effect = self.parsingEffect(goal_proposition_str,"goal")
-                # self.logger.debug(effect)
+        for expression in goal_proposition_str_list:
+            condition = self._parse_condition(expression)
+            self._convert_condition_target(condition, function_schemas)
+            goals[expression] = condition
         self.logger.debug(goals)
 
-
- 
-
-
-
-        # update the action_schema
+        # Action values acquire their types from the ranges in the problem.
         for action_schema in action_schemas.values():
             self.logger.debug(action_schema.name)
-            for pre_str,precondition in action_schema.preconditions.items():
-                if not precondition.target_value == None:
-                    if precondition.condition_type == ConditionType.ONTIC:
-                        function_schema_name = self.precondition_variable2function_schema_name(precondition.condition_variable)
-                        value_type = function_schemas[function_schema_name].value_type
-                        precondition.target_value = self.str2value(value_type,precondition.target_value)
-                    elif precondition.condition_type == ConditionType.EP:
-                        ep_formula = precondition.condition_formula
-                        ep_formula_type = ep_formula.epf_type
-                        if ep_formula_type == EPFType.JP:
-                            function_schema_name = self.precondition_variable2function_schema_name(ep_formula.ep_variable)
-                            value_type = function_schemas[function_schema_name].value_type
-                            precondition.target_value = self.str2value(value_type,precondition.target_value)
-                        elif ep_formula_type == EPFType.EP:
-                            varphi = ep_formula.ep_varphi
-                            function_schema_name = self.precondition_variable2function_schema_name(varphi.condition_variable)
-                            value_type = function_schemas[function_schema_name].value_type
-                            varphi.target_value = self.str2value(value_type,varphi.target_value)
-                            # precondition.condition_formula = ep_formula
-                        else:
-                            raise ValueError("precondition %s epf type is invalid",precondition)
-                    else:
-                        raise ValueError("precondition %s condition_type is invalid",precondition)
+            for condition in action_schema.preconditions.values():
+                self._convert_condition_target(condition, function_schemas)
             
             for item in action_schema.effects.values():
                 effect: Effect = item
@@ -693,92 +593,8 @@ class PDDLParser:
             precondition_str_list = find_each_section(precondition_content_str)
             self.logger.debug(precondition_str_list)
             
-            for precondition_str in precondition_str_list:
-                precondition_name = precondition_str
-                self.logger.debug(precondition_str)
-                precondition_str = precondition_str[1:-1:]
-                operator_str = precondition_str.split(" ")[0]
-                if not operator_str in condition_operator_dict.keys():
-                    raise ValueError("Error when parsing precondition [%s] (it should start with a valid operator)",precondition_str)
-                new_condition = Condition()
-                
-                new_condition.condition_operator = condition_operator_dict[operator_str]
-                value_str = precondition_str.split(" ")[-1]
-                precondition_content_str = precondition_str[len(operator_str)+2:-len(value_str)-2:]
-                if value_str.startswith("(") and value_str.endswith(")"):
-                    new_condition.target_variable = value_str[1:-1:]
-                else:
-                    new_condition.target_value = value_str
-
-                if "@jp" in precondition_str:
-                    precondition_str = precondition_str[4:-1:]
-                    new_condition.condition_type = ConditionType.EP
-                    # new_condition.target_value = value_str
-                    
-                    jp_content_list = find_each_section(precondition_str)
-                    if not len(jp_content_list) == 2:
-                        raise ValueError("jp precondition should have 2 components: %s",jp_content_list)
-                    self.logger.debug(jp_content_list)
-                    new_jp_formula = EP_formula()
-                    new_jp_formula.ep_variable = jp_content_list[1][1:-1:]
-                    new_jp_formula.ep_query = jp_content_list[0][2:-2]
-                    new_jp_formula.epf_type = EPFType.JP
-                    new_condition.condition_formula = new_jp_formula
-                    # function_schema_name = self.precondition_variable2function_schema_name(precondition_content_str)
-                    # value_type = function_schemas[function_schema_name].value_type
-                    # new_condition.target_value = self.str2value(value_type,value_str)
-                    
-                    
-                elif "@ep" in precondition_str:
-                    precondition_proposition_str = precondition_str[4:-1:]
-                    ep_content = find_each_section(precondition_proposition_str)
-                    if not len(ep_content) == 2:
-                        raise ValueError("epistemic precondition should have 2 components: %s",ep_content)
-                    new_ep_formula = EP_formula()
-                    
-                    new_ep_formula.epf_type = EPFType.EP
-                    new_ep_formula.ep_query = ep_content[0][2:-2:]
-                    varphi_str = ep_content[1]
-                    new_ep_formula.ep_formula_str = varphi_str
-                    varphi_str = varphi_str[1:-1:]
-                    varphi_list = varphi_str.split(" ")
-                    varphi_operator_str = varphi_list[0]
-                    if not varphi_operator_str in condition_operator_dict.keys():
-                        raise ValueError("Error when parsing precondition [%s] (it should start with a valid operator)",precondition_str)
-                    
-                    
-                    varphi_value_str = varphi_list[-1]
-                    
-                    varphi_content_str = varphi_str[len(varphi_operator_str)+2:-len(varphi_value_str)-2:]
-
-                    varphi = Condition()
-                    varphi.condition_operator = condition_operator_dict[varphi_operator_str]
-                    # varphi.target_value = varphi_value_str
-                    if varphi_value_str.startswith("(") and value_str.endswith(")"):
-                        varphi.target_variable = value_str[1:-1:]
-                    else:
-                        varphi.target_value = varphi_value_str
-                    varphi.condition_variable = varphi_content_str
-                    
-                    varphi.condition_type = ConditionType.ONTIC
-                    
-                    new_ep_formula.ep_varphi = varphi                    
-                    new_condition.condition_type = ConditionType.EP
-                    if value_str == "ep.true":
-                        new_condition.target_value = Ternary.TRUE
-                    elif value_str == "ep.false":
-                        new_condition.target_value = Ternary.FALSE
-                    elif value_str == "ep.unknown":
-                        new_condition.target_value = Ternary.UNKNOWN
-                    else:
-                        ternary_name_list = [n.name for n in Ternary] 
-                        raise ValueError("Ternary value type %s does not exist in %s when generate precondition: %s",value_str,ternary_name_list,precondition_str)
-                    new_condition.condition_formula = new_ep_formula
-                else:
-                    new_condition.condition_type = ConditionType.ONTIC
-                    new_condition.condition_variable = precondition_content_str
-                    # new_condition.target_value = value_str
-                preconditions.update({precondition_name:new_condition})
+            for expression in precondition_str_list:
+                preconditions[expression] = self._parse_condition(expression)
             self.logger.debug(preconditions)
 
             # extract effects
@@ -803,13 +619,83 @@ class PDDLParser:
         return domain_name,types,function_schemas,action_schemas
 
     def precondition_variable2function_schema_name(self, pre_str):
-        if "?" in pre_str:
-            function_schema_name = pre_str.split("?")[0]
-        elif " " in pre_str:
-            function_schema_name = pre_str.split(" ")[0]
+        return pre_str.split("?", 1)[0].split()[0]
+
+    def _parse_condition(self, expression):
+        operator, operands = expression[1:-1].split(maxsplit=1)
+        if operator not in condition_operator_dict:
+            raise ValueError(f"Unknown comparison operator {operator!r}")
+        sections = find_each_section(operands)
+        if not sections or not operands.startswith(sections[0]):
+            raise ValueError(f"Expected a variable or modal expression in {expression!r}")
+        left = sections[0][1:-1]
+        right = operands[len(sections[0]):].strip()
+        if not right:
+            raise ValueError(f"Missing comparison target in {expression!r}")
+
+        condition = Condition()
+        condition.condition_operator = condition_operator_dict[operator]
+        if right.startswith("(") and right.endswith(")"):
+            condition.target_variable = right[1:-1]
         else:
-            function_schema_name = pre_str
-        return function_schema_name
+            condition.target_value = right
+        if not left.startswith(("@ep", "@jp")):
+            condition.condition_type = ConditionType.ONTIC
+            condition.condition_variable = left
+            return condition
+
+        condition.condition_type = ConditionType.EP
+        formula = EP_formula()
+        condition.condition_formula = formula
+        parts = find_each_section(left)
+        if len(parts) != 2:
+            raise ValueError(f"Expected a modal query and operand in {expression!r}")
+        query, operand = parts
+        formula.ep_query = self._query_text(query)
+        if left.startswith("@jp"):
+            parse_jp_query(formula.ep_query)
+            formula.epf_type = EPFType.JP
+            formula.ep_variable = operand[1:-1]
+        else:
+            parse_ep_query(formula.ep_query)
+            if operator not in ("=", "!="):
+                raise ValueError("@ep comparisons support only = and !=")
+            targets = {"ep.true": Ternary.TRUE, "ep.false": Ternary.FALSE,
+                       "ep.unknown": Ternary.UNKNOWN}
+            if right not in targets:
+                raise ValueError(f"Expected ep.true, ep.false or ep.unknown, got {right!r}")
+            condition.target_value = targets[right]
+            formula.epf_type = EPFType.EP
+            formula.ep_formula_str = operand
+            formula.ep_varphi = self._parse_condition(operand)
+            if formula.ep_varphi.condition_type != ConditionType.ONTIC:
+                raise ValueError("Nested modal operators belong in the query string")
+        return condition
+
+    @staticmethod
+    def _query_text(section):
+        quoted = section[1:-1].strip()
+        if len(quoted) < 2 or quoted[0] not in ("'", '"') or quoted[-1] != quoted[0]:
+            raise ValueError(f"Expected a quoted modal query, got {section!r}")
+        return " ".join(quoted[1:-1].split())
+
+    def _convert_condition_target(self, condition, function_schemas):
+        if condition.condition_type == ConditionType.EP:
+            formula = condition.condition_formula
+            if formula.epf_type == EPFType.JP:
+                if condition.target_value == NONE_VALUE:
+                    return
+                variable = formula.ep_variable
+            else:
+                condition = formula.ep_varphi
+                variable = condition.condition_variable
+        else:
+            variable = condition.condition_variable
+        if condition.target_variable is None:
+            name = self.precondition_variable2function_schema_name(variable)
+            condition.target_value = self.str2value(
+                function_schemas[name].value_type, condition.target_value
+            )
 
     def parsingEffect(self,effect_str,action_name):
     
@@ -834,7 +720,8 @@ class PDDLParser:
             jp_content_list = find_each_section(jp_str)
             if not len(jp_content_list) == 2:
                 raise ValueError("Error when parsing effect [%s] for action [%s]: a jp effect should have 2 components",jp_content_list,action_name)
-            query_str = jp_content_list[0][2:-2]
+            query_str = self._query_text(jp_content_list[0])
+            parse_jp_query(query_str)
             ep_variable_str = jp_content_list[1][1:-1]
             new_jp = EP_formula()
             

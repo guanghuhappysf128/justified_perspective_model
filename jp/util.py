@@ -3,6 +3,7 @@
 
 import logging
 from enum import Enum
+from functools import lru_cache
 formatter = logging.Formatter('%(asctime)s %(name)s %(levelname)s %(message)s')
 
 import inspect
@@ -539,42 +540,16 @@ def global_state_evaluation(logger,operator,value1,value2):
 
 
 def evaluation(logger,operator,value1,value2):
-    # logger.debug("operator: %s, value1: %s, value2: %s",operator,value1,value2)
-    # self.logger.debug("operator: %s, value1: %s, value2: %s",operator,value1,value2)
     if value2 == NONE_VALUE:
+        missing = isinstance(value1, special_value)
+        if operator == ConditionOperatorType.EQUAL:
+            return bool2Ternary_dict[missing]
         if operator == ConditionOperatorType.NOT_EQUAL:
-            if value1 == special_value.HAVENT_SEEN or value1 == special_value.UNSEEN:
-                return False
-            else:
-                return True
-        elif operator == ConditionOperatorType.EQUAL:
-            if value1 == special_value.HAVENT_SEEN or value1 == special_value.UNSEEN:
-                return True
-            else:
-                return False
-        else:
-            raise ValueError("jp.none in a jp formula should only hanlde equal or not equal, the current operator is: %s",operator)
-    if operator == ConditionOperatorType.NOT_EQUAL:
-        return bool2Ternary_dict[value1 != value2]
-    
-    if value1 == special_value.UNSEEN and value2 != special_value.UNSEEN:
+            return bool2Ternary_dict[not missing]
+        raise ValueError("jp.none supports only = and !=")
+    if isinstance(value1, special_value) or isinstance(value2, special_value):
         return Ternary.UNKNOWN
-    if value1 == special_value.HAVENT_SEEN and value2 != special_value.HAVENT_SEEN:
-        return Ternary.UNKNOWN
-    if operator == ConditionOperatorType.EQUAL:
-        return bool2Ternary_dict[value1 == value2]
-    elif operator == ConditionOperatorType.GREATER:
-        return bool2Ternary_dict[value1 > value2]
-    elif operator == ConditionOperatorType.GREATER_EQUAL:
-        return bool2Ternary_dict[value1 >= value2]
-    elif operator == ConditionOperatorType.LESS:
-        return bool2Ternary_dict[value1 < value2]
-    elif operator == ConditionOperatorType.LESS_EQUAL:
-        return bool2Ternary_dict[value1 <= value2]
-    elif operator == ConditionOperatorType.NOT_EQUAL:
-        return bool2Ternary_dict[value1 != value2]
-    else:
-        raise ValueError("Operator not found", operator,value1,value2)
+    return bool2Ternary_dict[global_state_evaluation(logger, operator, value1, value2)]
     
     
 EpistemicType = Enum("EpistemicType", "Knowledge Seeing Belief")
@@ -594,6 +569,58 @@ ep_type_dict = {
     "db": (EpistemicGroupType.Distribution,EpistemicType.Belief),
     "cb": (EpistemicGroupType.Common,EpistemicType.Belief),
 }
+
+GROUP_BELIEF = frozenset({"eb", "db", "cb"})
+_MODAL_LAYER = re.compile(r"(?:(\S+)\s+)?([a-z]+)\s+\[([^\[\]]*)\](?:\s+|$)")
+
+
+def _parse_modal_query(query, kind):
+    text = query.strip()
+    if not text:
+        raise ValueError(f"Empty {kind} query")
+    layers = []
+    index = 0
+    while index < len(text):
+        match = _MODAL_LAYER.match(text, index)
+        if not match:
+            raise ValueError(f"Invalid {kind} query at {text[index:]!r}")
+        sign, operator, members = match.groups()
+        if kind == "@ep" and sign not in eq_ternay_dict:
+            raise ValueError(f"Expected +, ! or $ before {operator} in {query!r}")
+        if kind == "@jp" and sign is not None:
+            raise ValueError(f"Expected an unsigned @jp query, got {query!r}")
+        if operator not in ep_type_dict:
+            raise ValueError(f"Unknown epistemic operator {operator!r}")
+        agents = [name.strip() for name in members.split(",")]
+        if any(not re.fullmatch(r"\??\w+", name) for name in agents):
+            raise ValueError(f"Expected a nonempty, comma-separated agent list in {query!r}")
+        group_type, _ = ep_type_dict[operator]
+        if group_type == EpistemicGroupType.Individual:
+            if len(agents) != 1:
+                raise ValueError(f"{operator} requires one agent in {query!r}")
+        elif kind == "@jp":
+            raise ValueError(f"Group @jp queries are unsupported: {query!r}")
+        elif operator not in GROUP_BELIEF:
+            raise ValueError(f"Group knowledge and seeing are unsupported: {operator!r}")
+        layers.append((sign, operator, tuple(sorted(set(agents)))))
+        index = match.end()
+    return tuple(layers)
+
+
+@lru_cache(maxsize=4096)
+def parse_ep_query(query):
+    """Return signed modal layers in outer-to-inner order with canonical agent sets."""
+    layers = _parse_modal_query(query, "@ep")
+    operators = {operator for _, operator, _ in layers}
+    if operators & GROUP_BELIEF and operators & {"k", "s"}:
+        raise ValueError(f"Group belief nested with knowledge or seeing is unsupported: {query!r}")
+    return layers
+
+
+@lru_cache(maxsize=4096)
+def parse_jp_query(query):
+    return _parse_modal_query(query, "@jp")
+
 
 def compareTernary(t1,t2):
     if t1 == t2:
@@ -626,30 +653,23 @@ special_value  = Enum("special_value", "UNSEEN HAVENT_SEEN")
 
 
 def multiple_parameter_replace(text, replacements, fillers):
-    """
-    Replace multiple substrings in text based on a list of tuples (target, replacement).
+    if "?" not in text:
+        return text
+    bindings = dict(replacements)
 
-    Parameters:
-    text (str): The original string.
-    replacements (list of tuples): A list of (target, replacement) tuples.
+    def replace(match):
+        parameter = match.group()
+        if parameter not in bindings:
+            return parameter
+        # Keep brackets and commas adjacent to their member in a modal query.
+        previous = text[match.start() - 1] if match.start() else ""
+        separator = "" if previous in ("[", ",") else fillers
+        return separator + bindings[parameter]
 
-    Returns:
-    str: The modified string.
-    """
-    for target, replacement in replacements:
-        text = text.replace(target, fillers+replacement)
-    return text
+    return re.sub(r"\?\w+", replace, text)
 
 def multiple_parameter_replace_with_ep(text,replacements,fillers):
-    ep_possible_filler1 = "["
-    ep_possible_filler2 = ","
-    
-    ep_possible_replacements1 = [(ep_possible_filler1+k,ep_possible_filler1+v) for k,v in replacements]
-    ep_possible_replacements2 = [(ep_possible_filler2+k,ep_possible_filler2+v) for k,v in replacements]
-    text  = multiple_parameter_replace(text,ep_possible_replacements1,"")
-    text = multiple_parameter_replace(text,ep_possible_replacements2,"")
-    text = multiple_parameter_replace(text,replacements,fillers)
-    return text
+    return multiple_parameter_replace(text, replacements, fillers)
     
     
 def make_hashable(obj):

@@ -20,7 +20,7 @@ from util import Ternary
 from util import Condition,ConditionType,Effect,EffectType,EP_formula,EPFType,Action,UpdateType
 from util import extract_v_from_s,evaluation,multiple_parameter_replace,multiple_parameter_replace_with_ep,updateEffect,global_state_evaluation,special_value
 from util import ActionSchema,Type,Function,FunctionSchema
-from util import VARIABLE_FILLER
+from util import VARIABLE_FILLER, EntityType, GROUP_BELIEF, parse_ep_query, parse_jp_query
 # Class of the problem
 class Problem:
     def __init__(self, enetities,types: typing.Dict[str,Type],function_schemas: typing.Dict[str,FunctionSchema],action_schemas: typing.Dict[str,ActionSchema],rules,functions:typing.Dict[str,Function],initial_state,goals, epistemic_model, external=None,handlers=None):
@@ -61,16 +61,46 @@ class Problem:
         self.logger.debug(self.goals)
         
         self.external = external
+        self.reset_statistics()
+
+        self.domain_path = ""
+        self.problem_path = ""
+
+        self.epistemic_model = epistemic_model
+        self.has_group_queries = False
+        for condition in goals.values():
+            if condition.condition_type == ConditionType.EP:
+                self._validate_query(condition.condition_formula)
+        for schema in action_schemas.values():
+            for condition in schema.preconditions.values():
+                if condition.condition_type == ConditionType.EP:
+                    self._validate_query(condition.condition_formula, schema.parameters)
+            for effect in schema.effects.values():
+                if effect.update_type == UpdateType.EPSITEMIC:
+                    self._validate_query(effect.update, schema.parameters)
+
+    def reset_statistics(self):
         self.epistemic_calls = 0
         self.epistemic_call_time = timedelta(0)
         self.epistemic_call_time_max = timedelta(0)
         self.epistemic_call_length = 0
         self.epistemic_call_length_max = 0
 
-        self.domain_path = ""
-        self.problem_path = ""
-
-        self.epistemic_model = epistemic_model
+    def _validate_query(self, formula, parameters=()):
+        if formula.epf_type == EPFType.JP:
+            layers = parse_jp_query(formula.ep_query)
+        else:
+            layers = parse_ep_query(formula.ep_query)
+        for _, operator, members in layers:
+            if operator in GROUP_BELIEF:
+                if self.epistemic_model.nesting_base is not None:
+                    raise ValueError("Group belief with bounded nesting is unsupported")
+                self.has_group_queries = True
+            for member in members:
+                if member in parameters:
+                    continue
+                if member not in self.entities or self.entities[member].entity_type != EntityType.AGENT:
+                    raise ValueError(f"Unknown agent {member!r} in {formula.ep_query!r}")
         
 
 
@@ -328,6 +358,7 @@ class Problem:
                         old_ep_formula :EP_formula =  precondition_item.condition_formula
                         new_ep_formula.epf_type = old_ep_formula.epf_type
                         new_ep_formula.ep_query = multiple_parameter_replace(old_ep_formula.ep_query,parameter_replacement,"")
+                        self._validate_query(new_ep_formula)
                         self.logger.debug(new_ep_formula.epf_type)
 
                         if new_ep_formula.epf_type == EPFType.EP:
@@ -375,6 +406,7 @@ class Problem:
                         old_ep_formula = effect_item.update
                         new_ep_formula.epf_type = old_ep_formula.epf_type
                         new_ep_formula.ep_query = multiple_parameter_replace_with_ep(old_ep_formula.ep_query,parameter_replacement,"")
+                        self._validate_query(new_ep_formula)
                         if new_ep_formula.epf_type == EPFType.EP:
                             raise ValueError("EP formula should be be in effect")
                         elif new_ep_formula.epf_type == EPFType.JP:
