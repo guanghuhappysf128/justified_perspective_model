@@ -1,0 +1,33 @@
+; SoCS G3, from problem014.pddl.
+(define
+    (problem group_grapevine_g3)
+    (:domain group_grapevine)
+    (:agents
+        a - topic
+        b c d - agent
+    )
+    (:objects)
+    (:init
+        (assign (agent_at a) 1)
+        (assign (agent_at b) 1)
+        (assign (agent_at c) 1)
+        (assign (agent_at d) 1)
+        (assign (shared a) 0)
+        (assign (shared b) 0)
+        (assign (shared c) 0)
+        (assign (shared d) 0)
+        (assign (secret a) 't')
+        (assign (secret b) 't')
+        (assign (secret c) 't')
+        (assign (secret d) 't')
+    )
+    (:goal (and
+        (= (@ep ("+ cb [a,b,c,d] + cb [a,b,c,d] + cb [a,b,c,d] + cb [a,b,c,d]") (= (secret a) 't')) ep.true)
+    ))
+    (:ranges
+        (agent_at integer [1,2])
+        (shared integer [0,2])
+        (secret enumerate ['t','f'])
+    )
+    (:rules)
+)
