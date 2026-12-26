@@ -8,6 +8,7 @@
             
         (:objects
             as bs cs ds - secret
+            r1 r2 - room
         )
 
         (:init
@@ -15,6 +16,24 @@
             (assign (agent_loc b) 1)
             (assign (agent_loc c) 1)
             (assign (agent_loc d) 1)
+
+            (assign (in_room a r1) 1)
+            (assign (in_room a r2) 0)
+            (assign (in_room b r1) 1)
+            (assign (in_room b r2) 0)
+            (assign (in_room c r1) 1)
+            (assign (in_room c r2) 0)
+            (assign (in_room d r1) 1)
+            (assign (in_room d r2) 0)
+
+            (assign (channel as r1) 0)
+            (assign (channel as r2) 0)
+            (assign (channel bs r1) 0)
+            (assign (channel bs r2) 0)
+            (assign (channel cs r1) 0)
+            (assign (channel cs r2) 0)
+            (assign (channel ds r1) 0)
+            (assign (channel ds r2) 0)
 
             (assign (shared_loc as) 0)
             (assign (shared_loc bs) 0)
@@ -82,6 +101,8 @@
 
         (:ranges
             (agent_loc integer [1,2])
+            (in_room integer [0,1])
+            (channel integer [0,1])
             (shared_loc integer [0,2])
             (own integer [0,1])
             (sharing integer [0,1])

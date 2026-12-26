@@ -61,14 +61,25 @@ def render_grapevine_problem(task: dict[str, Any], problem_name: str) -> str:
         "",
         "    (:objects",
         f"        {' '.join(secret_names)} - secret",
+        "        r1 r2 - room",
         "    )",
         "",
         "    (:init",
     ]
 
-    for agent in agents:
-        loc = 1 if f"in-left-room_{agent}" in labels else 2
-        lines.append(f"        (assign (agent_loc {fpddl_name(agent)}) {loc})")
+    locations = [(fpddl_name(a), 1 if f"in-left-room_{a}" in labels else 2) for a in agents]
+    for agent, loc in locations:
+        lines.append(f"        (assign (agent_loc {agent}) {loc})")
+    lines.append("")
+
+    for agent, loc in locations:
+        for room in (1, 2):
+            lines.append(f"        (assign (in_room {agent} r{room}) {int(loc == room)})")
+    lines.append("")
+
+    for secret in secret_names:
+        for room in (1, 2):
+            lines.append(f"        (assign (channel {secret} r{room}) 0)")
     lines.append("")
 
     for secret in secret_names:
@@ -111,6 +122,8 @@ def render_grapevine_problem(task: dict[str, Any], problem_name: str) -> str:
             "",
             "    (:ranges",
             "        (agent_loc integer [1,2])",
+            "        (in_room integer [0,1])",
+            "        (channel integer [0,1])",
             "        (shared_loc integer [0,2])",
             "        (own integer [0,1])",
             "        (sharing integer [0,1])",

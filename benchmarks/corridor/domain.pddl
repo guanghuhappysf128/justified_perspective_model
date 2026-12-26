@@ -19,15 +19,16 @@
         (shared_loc ?s - secret)
     )
 
-    ;define actions here
+    ; All Corridor instances have one secret, s. A shout lasts one state.
+    ; Moving or sensing ends it, and a consecutive shout replaces it.
     (:action move_right
         :parameters (?a - agent)
         :precondition (
             (= (movable ?a) 1)
-            ; (= (sharing) 0)
         )
         :effect ( 
             (increase (agent_loc ?a) 1)
+            (assign (shared_loc s) -1)
         )
     )
     
@@ -38,19 +39,20 @@
         )
         :effect (
             (decrease (agent_loc ?a) 1)
+            (assign (shared_loc s) -1)
         )
     )
 
     (:action sense
         :parameters (?a - agent, ?s - secret)
         :precondition (
-            ; (= (sharing) 1)
             (= (movable ?a) 1)
             (= (agent_loc ?a) (secret_loc ?s))
             
         )
         :effect (
             (assign (sensed ?s) 1)
+            (assign (shared_loc ?s) -1)
         )
     )
     

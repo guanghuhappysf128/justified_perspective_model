@@ -30,73 +30,26 @@ class ExternalFunction:
             raise ValueError(f"var_name [{var_name}] not found in functions")
         
         function = functions[var_name]
-        function_schemas_name = function.function_schema_name
-        target_list = function.entity_index_list
-        
-        
-        if 'agent_loc'  == function_schemas_name:
-            # it means this is a location variable
-            # since there is only two rooms in the grapevine domain
-            # agent will know others location if they are in the same room
-            # agent will also know others location if they are not in the same room
+        schema = function.function_schema_name
+        targets = function.entity_index_list
+
+        if schema in ("agent_loc", "own"):
             return True
-        elif 'shared_loc'  == function_schemas_name:
-            # it means this is a location variable
-            # agent will know the secret is been shared if they are in the same room where the secret shared
-            if state[var_name] == 0:
+        if schema in ("sharing", "shared_loc", "in_room"):
+            # Planner bookkeeping stays hidden even during silence.
+            return False
+
+        room = state.get(f"agent_loc {agent_index}")
+        if schema == "channel":
+            # Observers always see the local channel, including its idle value.
+            return room in (1, 2) and targets[1] == f"r{room}"
+        if schema in ("secret_value", "secret_lyging_value", "shared_value"):
+            secret = targets[0]
+            if schema != "shared_value" and state.get(f"own {agent_index} {secret}") == 1:
                 return True
-            return state[var_name] == state[f'agent_loc {agent_index}']
-        elif 'own'  == function_schemas_name:
-            # all agents sees ownship of secrets
-            return True
-        elif 'sharing'  == function_schemas_name:
-            # this function is to make sure the sharing secret only last one state
-            # does not matter
-            return True
-        elif 'secret_value'  == function_schemas_name:
-            # it depends on whether agent sees that secret been shared
-            if not len(target_list) == 1:
-                raise ValueError(f"secret_value function should have only one entity index")
-            try:
-                if state[f'own {agent_index} {target_list[0]}'] == 1:
-                    # if this secret is own by the agent
-                    return True
-                shared_loc = state[f'shared_loc {target_list[0]}']
-                agent_loc = state[f'agent_loc {agent_index}']
-                return shared_loc == agent_loc
-            except KeyError as e:
-                self.logger.debug(e)
-                self.logger.debug("state: %s",state)
-                return False
-        elif 'secret_lyging_value'  == function_schemas_name:
-            # it depends on whether agent sees that secret been shared
-            if not len(target_list) == 1:
-                raise ValueError(f"secret_lyging_value function should have only one entity index")
-            try:
-                if state[f'own {agent_index} {target_list[0]}'] == 1:
-                    # if this secret is own by the agent
-                    return True
-                shared_loc = state[f'shared_loc {target_list[0]}']
-                agent_loc = state[f'agent_loc {agent_index}']
-                return shared_loc == agent_loc
-            except KeyError as e:
-                self.logger.debug(e)
-                self.logger.debug("state: %s",state)
-                return False
-        elif 'shared_value'  == function_schemas_name:
-            # it depends on whether agent sees that secret been shared
-            if not len(target_list) == 1:
-                raise ValueError(f"shared_value function should have only one entity index")
-            try:
-                shared_loc = state[f'shared_loc {target_list[0]}']
-                agent_loc = state[f'agent_loc {agent_index}']
-                return shared_loc == agent_loc
-            except KeyError as e:
-                self.logger.debug(e)
-                self.logger.debug("state: %s",state)
-                return False
-        else:
-            raise ValueError(f"function_schemas_name [{function_schemas_name}] not found")
+            # A nested perspective may have no observation of this room.
+            return room in (1, 2) and state.get(f"channel {secret} r{room}") == 1
+        raise ValueError(f"function_schemas_name [{schema}] not found")
 
 
     # # customise action filters

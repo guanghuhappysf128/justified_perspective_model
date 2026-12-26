@@ -59,28 +59,13 @@ class ExternalFunction:
                 return sensed == 1
             else:
                 return False
-        elif 'shared_loc'  == function_schemas_name:
-            # it means this is a location variable
-            # agent will know the secret is been shared if they are in the same room where the secret shared
-            # if state[var_name] == 0:
-            #     return True
-            # return abs(int(state[var_name])-int(state[f'agent_loc {agent_index}']))<=1
-
-            ### this is true becasue the assumption from PDKB
-            # return True
-
-            # change the agent know secret been sharing all the time.
-            if state[var_name] == -1:
-                return True
-            shared_loc = state[f'shared_loc {target_list[0]}'] if type(state[f'shared_loc {target_list[0]}']) == int else -1
-            agent_loc = state[f'agent_loc {agent_index}'] if type(state[f'agent_loc {agent_index}']) == int else -3
-            return abs(int(shared_loc)-int(agent_loc))<=1
-
-        elif 'shared_value'  == function_schemas_name:
-            # it depends on whether agent sees that secret been shared
-            shared_loc = state[f'shared_loc {target_list[0]}'] if type(state[f'shared_loc {target_list[0]}']) == int else -1
-            agent_loc = state[f'agent_loc {agent_index}'] if type(state[f'agent_loc {agent_index}']) == int else -3
-            return abs(int(shared_loc)-int(agent_loc))<=1
+        elif function_schemas_name in ("shared_loc", "shared_value"):
+            # Silence and a distant shout must give the same observation.
+            # Nested perspectives may lack either location.
+            source = state.get(f"shared_loc {target_list[0]}")
+            listener = state.get(f"agent_loc {agent_index}")
+            return (isinstance(source, int) and source > 0
+                    and isinstance(listener, int) and abs(source - listener) <= 1)
         else:
             raise ValueError(f"function_schemas_name [{function_schemas_name}] not found")
 

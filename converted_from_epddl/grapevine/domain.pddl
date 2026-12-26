@@ -3,12 +3,15 @@
     (domain grapevine)
 
     (:types
-        secret agent
+        secret agent room
 
     )
 
     (:functions
         (agent_loc ?a - agent)
+        ; Binary room membership lets all three speech actions copy the speaker's location.
+        (in_room ?a - agent ?r - room)
+        (channel ?s - secret ?r - room)
         (secret_value ?s - secret)
         (secret_lyging_value ?s - secret)
         (shared_value ?s - secret)
@@ -26,6 +29,8 @@
         )
         :effect ( 
             (assign (agent_loc ?a) 2)
+            (assign (in_room ?a r1) 0)
+            (assign (in_room ?a r2) 1)
         )
     )
     
@@ -37,6 +42,8 @@
         )
         :effect (
             (assign (agent_loc ?a) 1)
+            (assign (in_room ?a r1) 1)
+            (assign (in_room ?a r2) 0)
         )
     )
 
@@ -49,6 +56,8 @@
         :effect (
             (assign (sharing) 0)
             (assign (shared_loc ?s) 0)
+            (assign (channel ?s r1) 0)
+            (assign (channel ?s r2) 0)
             (assign (shared_value ?s) (secret_value ?s))
         )
     )
@@ -62,6 +71,8 @@
         )
         :effect (
             (assign (shared_loc ?s) (agent_loc ?a))
+            (assign (channel ?s r1) (in_room ?a r1))
+            (assign (channel ?s r2) (in_room ?a r2))
             (assign (shared_value ?s) (secret_value ?s))
             (assign (sharing) 1)
         )
@@ -75,6 +86,8 @@
         )
         :effect (
             (assign (shared_loc ?s) (agent_loc ?a))
+            (assign (channel ?s r1) (in_room ?a r1))
+            (assign (channel ?s r2) (in_room ?a r2))
             (assign (shared_value ?s) (secret_lyging_value ?s))
             (assign (sharing) 1)
         )
@@ -89,6 +102,8 @@
         )
         :effect (
             (assign (shared_loc ?s) (agent_loc ?a))
+            (assign (channel ?s r1) (in_room ?a r1))
+            (assign (channel ?s r2) (in_room ?a r2))
             (assign (shared_value ?s) (@jp ("b [?a]") (shared_value ?s)))
             (assign (sharing) 1)
         )
