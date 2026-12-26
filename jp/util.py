@@ -374,13 +374,19 @@ def updateEffect(logger,effect_type:EffectType,value1,value2,function_schema: Fu
         else:
             raise ValueError("Effect Error: the effect type %s of %s is not defined in the function schema",function_schema.value_type,function_schema.name)
 
+def validate_action_cost(cost: int) -> int:
+    if type(cost) is not int or cost < 0:
+        raise ValueError(f"Action cost must be a non-negative integer, got {cost!r}")
+    return cost
+
+
 class ActionSchema:
-    def __init__(self,name,parameters,preconditions,effects) -> None:
+    def __init__(self,name,parameters,preconditions,effects,cost: int = 1) -> None:
         self.name = name
         self.parameters = parameters
         self.preconditions = preconditions
         self.effects = effects
-        pass
+        self.cost = validate_action_cost(cost)
     
     def __str__(self) -> str:
         return f"ActionSchema: {self.name} \n{self.parameters} \n{self.preconditions} \n{self.effects}\n"
@@ -389,11 +395,12 @@ class ActionSchema:
         return self.__str__()
 
 class Action:
-    def __init__(self,name,parameters,preconditions,effects) -> None:
+    def __init__(self,name,parameters,preconditions,effects,cost: int = 1) -> None:
         self.name = name
         self.parameters = parameters
         self.preconditions = preconditions
         self.effects = effects
+        self.cost = validate_action_cost(cost)
     
     def __str__(self) -> str:
         return f"ActionSchema: {self.name} \n{self.parameters} \n{self.preconditions} \n{self.effects}\n"

@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+from itertools import product
 import logging
 import os
 import copy
@@ -21,6 +22,7 @@ from util import Condition,ConditionType,Effect,EffectType,EP_formula,EPFType,Ac
 from util import extract_v_from_s,evaluation,multiple_parameter_replace,multiple_parameter_replace_with_ep,updateEffect,global_state_evaluation,special_value
 from util import ActionSchema,Type,Function,FunctionSchema
 from util import VARIABLE_FILLER
+from util import GLOBAL_PERSPECTIVE_INDEX, eq_ternay_dict, format_JPstr2PerspectiveKey
 # Class of the problem
 class Problem:
     def __init__(self, enetities,types: typing.Dict[str,Type],function_schemas: typing.Dict[str,FunctionSchema],action_schemas: typing.Dict[str,ActionSchema],rules,functions:typing.Dict[str,Function],initial_state,goals, epistemic_model, external=None,handlers=None):
@@ -265,6 +267,37 @@ class Problem:
         # return all_actions
 
 
+    def action_perspective_queries(self):
+        """Ground the perspectives actions can read, even when currently inapplicable."""
+        queries = set()
+        for schema in self.action_schemas.values():
+            formulas = [p.condition_formula for p in schema.preconditions.values()
+                        if p.condition_type == ConditionType.EP]
+            formulas.extend(e.update for e in schema.effects.values()
+                            if e.update_type == UpdateType.EPSITEMIC)
+            for formula in formulas:
+                # The truth tests in @ep do not affect which perspectives it reads.
+                query = " ".join(t for t in formula.ep_query.split() if t not in eq_ternay_dict)
+                # Only ground parameters that occur in the perspective itself.
+                params = list(dict.fromkeys(re.findall(r"\?\w+", query)))
+                domains = [self.types[schema.parameters[p]].entity_index_list for p in params]
+                for values in product(*domains):
+                    bindings = dict(zip(params, values))
+                    queries.add(re.sub(r"\?\w+", lambda m: bindings[m.group()], query))
+        return {format_JPstr2PerspectiveKey(q): q for q in sorted(queries)}
+
+    def complete_action_perspectives(self, queries, path, perspectives):
+        """Fill missing views from the same path used by precondition evaluation."""
+        model = self.epistemic_model
+        missing = queries.keys() - perspectives.keys()
+        if not missing:
+            return
+        states = [state for state, _ in path]
+        for key in sorted(missing):
+            nesting = model.nesting_base.copy() if model.nesting_base else None
+            model.generate_ps_from_jp_query(queries[key], GLOBAL_PERSPECTIVE_INDEX, states,
+                                            nesting, perspectives)
+
     def get_all_actions(self,state):
         all_actions : typing.Dict[str,Action] = dict()
         self.logger.debug("action_schemas:")
@@ -386,7 +419,8 @@ class Problem:
                         raise ValueError("Update type not found")
                     new_effects.update({new_effect_name:new_effect})
                 
-                new_action = Action(new_action_name,new_parameters,new_preconditions,new_effects)
+                new_action = Action(new_action_name,new_parameters,new_preconditions,new_effects,
+                                    cost=action_schema.cost)
                 all_actions.update({new_action_name:new_action})
         return all_actions,ep_condition_dictionary,ep_condition_actionname_dictionary
                 

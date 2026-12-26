@@ -22,13 +22,6 @@ class bfsdcu(Search):
     def _remaining_goal(self,h):
         self.goal_checked += 1
         return h
-    # def _isGoal(self,current_p, current_node):
-    #     return (current_p - self._gn(current_node)*1) == 0
-
-    def _gn(self,node):
-        path = node.path
-        return len(path)-1
-    
 
     # below are the function need to change to test different configration
     # def _duplication_check(self,ep_state_str):

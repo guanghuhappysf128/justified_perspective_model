@@ -24,13 +24,7 @@ class solution_finder(Search):
     def _remaining_goal(self,h):
         self.goal_checked += 1
         return h
-    # def _isGoal(self,current_p, current_node):
-    #     return (current_p - self._gn(current_node)*1) == 0
 
-    def _gn(self,node):
-        path = node.path
-        return len(path)-1
-    
     def action_filter(self, problem, all_legal_action_name):
         relative_action_name = []
         agent_list = []

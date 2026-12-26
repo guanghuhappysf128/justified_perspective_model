@@ -33,6 +33,33 @@ python runner.py -d examples/coin/domain.pddl -p examples/coin/problem01.pddl -e
 - `-p` or `--problem`: Path to the PDDL problem file
 - `-e` or `--external`: Path to the external Python function file associated with the domain
 
+## Action costs in Python JPM
+
+In JPM's F-PDDL dialect, each action has an optional `:cost` field. Its value
+is a non-negative integer and defaults to 1. All groundings inherit the same cost.
+
+```pddl
+(:action wait
+    :parameters (?a - agent)
+    :precondition ((= (ready ?a) 0))
+    :effect ((assign (ready ?a) 1))
+    :cost 0
+)
+```
+
+Search and plan validation report `plan_cost` as the sum of action costs and
+`path_length` as the number of actions. A plan with costs 2, 0, 1, 2 has length
+4 and cost 5. Every action still contributes a state to the epistemic history.
+A valid empty plan costs 0. Failed searches and invalid plans have no cost
+(`None` in Python, `null` in JSON).
+
+The BFS variants order nodes by accumulated cost. With unit costs this gives
+breadth-first order. A* and `solution_finder` add the heuristic to that cost.
+The existing goal-count heuristic can overestimate the remaining cost.
+Greedy variants retain their heuristic ordering and report the cost of the
+plan they find. Use `--plan_actions` with a comma-separated plan to validate
+the full sequence and see its cost.
+
 ## Guides
 
 - [EPDDL_TO_FPDDL_WORKFLOW.md](EPDDL_TO_FPDDL_WORKFLOW.md): end-to-end workflow for grounding an EPDDL instance, converting it to F-PDDL, solving it with JPM, translating the plan back, and validating it in `plank`

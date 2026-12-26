@@ -650,10 +650,8 @@ class PDDLParser:
                 raise ValueError("action string should start with %s",ACTION_PREFIX)
             action_content_str = raw_action_str[len(ACTION_PREFIX):-len(ACTION_SURFIX)]
             self.logger.debug(action_content_str)
-            temp_list = action_content_str.split(LINE_BREAK)
-            action_name = temp_list[0]
+            action_name, action_content_str = re.split(r"[\s&]+", action_content_str, maxsplit=1)
             self.logger.debug(action_name)
-            action_content_str = temp_list[1]
             
             content_str_list = find_each_section(action_content_str)
             self.logger.debug(content_str_list)
@@ -663,6 +661,20 @@ class PDDLParser:
             parameter_content_str= content_str_list[0]
             precondition_content_str = content_str_list[1]
             effect_content_str = content_str_list[2]
+
+            # Only inspect top-level fields. A quoted value inside an effect can contain ":cost".
+            cost = 1
+            if ":cost" in action_content_str:
+                fields = action_content_str
+                for section in content_str_list:
+                    fields = fields.replace(section, "", 1)
+                costs = re.findall(r":cost([^:]*)", fields.replace(LINE_BREAK, " "))
+                if len(costs) > 1:
+                    raise ValueError(f"Duplicate :cost for action {action_name}")
+                if costs:
+                    if not re.fullmatch(r"\s+[0-9]+\s*", costs[0]):
+                        raise ValueError(f"Expected a non-negative integer :cost for action {action_name}")
+                    cost = int(costs[0])
 
             # find parameter string
             # parameter_str,action_content_str = self.keyWordParser("parameters",PARAMETERS_REG_PREFIX,PARAMETERS_REG,PARAMETERS_REG_SURFIX,action_content_str)
@@ -796,7 +808,7 @@ class PDDLParser:
                 effects.update({effect_name:effect})
 
             
-            new_action = ActionSchema(action_name,parameters,preconditions,effects)
+            new_action = ActionSchema(action_name,parameters,preconditions,effects,cost=cost)
             action_schemas.update({action_name:new_action})
         self.logger.debug(action_schemas)
         

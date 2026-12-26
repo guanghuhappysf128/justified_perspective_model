@@ -64,13 +64,8 @@ class Instance:
         self.search_name = search_name
 
     def validate(self,output_path,time_out, memory_out, time_debug=False,log_debug=False, plan_actions="",save_belief:str=None,schemas=None):
-        if plan_actions:
-            plan = plan_actions.split(',')
-            plan = [action.strip() for action in plan]
-        else:
-            print("No plan provided. Please specify with --plan_actions.")
+        plan = [action.strip() for action in plan_actions.split(',')] if plan_actions else []
         start_time = datetime.datetime.now().astimezone(TIMEZONE)
-        result = dict()
         if output_path == '':
             output_path = f"output/{start_time.strftime(DATE_FORMAT)}"
             
@@ -129,23 +124,12 @@ class Instance:
         problem.problem_path = self.problem_path
         problem.logger.handlers = logger.handlers
 
-        logger.info(f'starting validate')############validate
-        start_search_time = datetime.datetime.now().astimezone(TIMEZONE)
-        
-        if time_debug:
-            search_class_ref = getattr( self.search_module, self.search_name)
-            search_algorithm = search_class_ref(logger_handlers,self.search_name)
-            temp_result = search_algorithm.validating(plan,problem,time_out,memory_out,save_belief,schemas)
-            
-            # result = search_algorithm.searching(problem)
-            # print(result)
-        else:
-        
-            search_class_ref = getattr( self.search_module, self.search_name)
-            search_algorithm = search_class_ref(logger_handlers,self.search_name)
-            temp_result = search_algorithm.validating(plan,problem,time_out,memory_out,save_belief,schemas)
-            # result = search_algorithm.searching(problem)
-            # print(result)
+        logger.info("Starting plan validation")
+        search_class_ref = getattr(self.search_module, self.search_name)
+        search_algorithm = search_class_ref(logger_handlers, self.search_name)
+        result = search_algorithm.validating(plan, problem, time_out, memory_out, save_belief, schemas)
+        print(result)
+        return result
 
     def solve(self,output_path,time_out, memory_out, time_debug=False,log_debug=False):
         
@@ -293,7 +277,7 @@ def loadParameter():
     parser.add_option('--time_debug', dest="time_debug", action='store_true', help='enable cProfile', default=False)
     parser.add_option('-t', '--time_out', dest="time_out", help='time_out, default 300s', type='int', default=300)
     parser.add_option('-m', '--memory_out', dest="memory_out", help='memoryout, default 8GB', type='int', default=8)
-    parser.add_option('--plan_actions', dest="plan_actions", help='comma-separated list of plan actions', default='')
+    parser.add_option('--plan_actions', dest="plan_actions", help='comma-separated list of plan actions', default=None)
     
     options, otherjunk = parser.parse_args(sys.argv[1:] )
     assert len(otherjunk) == 0, "Unrecognized options: " + str(otherjunk)
@@ -373,7 +357,7 @@ if __name__ == '__main__':
         pr.enable()
         ins = Instance(instance_name=instance_name,problem_path=problem_path,domain_path=domain_path,external_function= external_function,search_module= search_module, search_name = search_name)
         #ins.solve(output_path = output_path,time_out=time_out, memory_out = memory_out)
-        if options.plan_actions:
+        if options.plan_actions is not None:
             ins.validate(output_path = output_path,time_out=time_out, memory_out = memory_out, plan_actions=plan_action)
         else:
             ins.solve(output_path = output_path,time_out=time_out, memory_out = memory_out)
@@ -399,7 +383,7 @@ if __name__ == '__main__':
     else:
         ins = Instance(instance_name=instance_name,problem_path=problem_path,domain_path=domain_path,external_function= external_function,search_module=search_module,search_name=search_name)
         #ins.solve(output_path = output_path,time_out=time_out, memory_out = memory_out)
-        if options.plan_actions:
+        if options.plan_actions is not None:
             ins.validate(output_path = output_path,time_out=time_out, memory_out = memory_out, plan_actions=plan_action)
         else:
             ins.solve(output_path = output_path,time_out=time_out, memory_out = memory_out)

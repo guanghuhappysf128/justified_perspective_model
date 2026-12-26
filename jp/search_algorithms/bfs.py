@@ -3,6 +3,7 @@ from search import Search
 
 # the search name should be the same as python file name
 class bfs(Search):
+    check_duplicates = False
 
     def __init__(self, handlers, search_name):
         super().__init__(handlers, search_name)
@@ -22,23 +23,20 @@ class bfs(Search):
     def _remaining_goal(self,h):
         self.goal_checked += 1
         return h
-    # def _isGoal(self,current_p, current_node):
-    #     return (current_p - self._gn(current_node)*1) == 0
 
-    def _gn(self,node):
-        path = node.path
-        return len(path)-1
-    
+    class SearchNode(Search.SearchNode):
+        zero_cost_ancestors = frozenset()
 
-    # below are the function need to change to test different configration
-    def _duplication_check(self,state,sgp_p_dict):
-        return True
-        if not ep_state_str in self.visited:
-            self.visited.add(ep_state_str)
-            return True
-        else:
-            return False
-        # return True
+    def _successor(self, problem, parent, action):
+        node, goals = super()._successor(problem, parent, action)
+        if node is not None and action.cost == 0:
+            key = self._state_key(parent)
+            node.zero_cost_ancestors = parent.zero_cost_ancestors | {key}
+        return node, goals
+
+    def _duplication_check(self, node):
+        # Tree search only cuts cycles within the current run of zero-cost edges.
+        return not node.zero_cost_ancestors or self._state_key(node) not in node.zero_cost_ancestors
 
     def _unknown_check(self,succ_node,goal_dict):
         return True

@@ -18,24 +18,30 @@ LOGGER_LEVEL = logging.INFO
 SPLIT_KEY_WORD = "@"
 
 class Search:
+    check_duplicates = True
+
     def __init__(self,handlers,search_name):
         self.search_name = search_name      
-        self.logger = setup_logger(search_name,handlers,logger_level=LOGGER_LEVEL) 
+        self.logger = setup_logger(search_name,handlers,logger_level=LOGGER_LEVEL)
+        self.heuristic = self.goal_counting
+        self.h_weight = 1
+        self.g_weight = 1
+        self._reset_run()
+
+    def _reset_run(self):
+        # A planner can solve and replay several plans. Keep costs and closed sets per run.
         self.expanded = 0
         self.goal_checked = 0
         self.generated = 1
         self.pruned = 0
         self.pruned_by_unknown = 0
         self.pruned_by_visited = 0
-        self.visited = set()
+        self.visited = {}
         self.short_visited = []
-        self.result = dict()
+        self.result = {"plan_cost": None}
         self.branch_factors = []
         self.filtered_branching_factors = []
         self.p_path = {}
-        self.heuristic = self.goal_counting
-        self.h_weight = 1
-        self.g_weight = 1
         self.max_goal_num = 0
         self.timeout = None
         self.memoryout = None
@@ -44,11 +50,12 @@ class Search:
         self.sorted_goal_list = list()
 
     class SearchNode:
-        def __init__(self,state,remaining_goal_num,perspective_dict,path):
+        def __init__(self,state,remaining_goal_num,perspective_dict,path,g=0):
             self.state = state
             self.perspective_dict = perspective_dict
             self.remaining_goal = remaining_goal_num
             self.path = path
+            self.g = g
 
     def _h(self,node,problem,p_path):
         h,es = self.heuristic(node,problem,p_path)
@@ -61,33 +68,44 @@ class Search:
     def _remaining_goal(self,h):
         self.goal_checked += 1
         return h
-    # def _isGoal(self,current_p, current_node):
-    #     return (current_p - self._gn(current_node)*1) == 0
 
     def _gn(self,node):
-        path = node.path
-        return len(path)-1
-    
-    
-    
-    def _duplication_check(self,state,sgp_p_dict):
-        
-        # self.logger.debug(sgp_p_dict.keys())
-        for k, item in sgp_p_dict.items():
-            sgp_p_dict[k] = item[-1]
-        
-        sgp_p_dict.update({GLOBAL_PERSPECTIVE_INDEX:state})
-        
-        hsgp_p_dict = make_hashable(sgp_p_dict)
-        if not hsgp_p_dict in self.visited:
-            self.visited.add(hsgp_p_dict)
-            return True
-        # if not ep_state_str in self.visited:
-        #     self.visited.add(ep_state_str)
-        #     return True
-        # else:
-        #     return False
-        # return True
+        return node.g
+
+    def _successor(self, problem, parent, action):
+        state = problem.generate_successor(parent.state, action, parent.path)
+        if state is None:
+            return None, None
+
+        path = parent.path + [(state, action.name)]
+        remaining, goals, perspectives = problem.is_goal(path)
+        self.goal_checked += 1
+        node = self.SearchNode(state, remaining, perspectives, path, g=parent.g + action.cost)
+        return node, goals
+
+    def _record_solution(self, problem, node):
+        actions = [name for _, name in node.path[1:]]
+        self.logger.info("plan is: %s (cost %d)", actions, node.g)
+        self.result.update(solvable=True, running="SUCC", plan=actions,
+                           path_length=len(actions), plan_cost=node.g,
+                           timeout=self.timeout.seconds, memoryout=self.memoryout)
+        self._finalise_result(problem)
+        return self.result
+
+    @staticmethod
+    def _state_key(node):
+        latest = {key: history[-1] for key, history in node.perspective_dict.items()}
+        latest[GLOBAL_PERSPECTIVE_INDEX] = node.state
+        return make_hashable(latest)
+
+    def _duplication_check(self, node):
+        key = self._state_key(node)
+        # Greedy search ignores g. Cost-sensitive searches can reopen a cheaper arrival.
+        best = self.visited.get(key)
+        if best is not None and (not self.g_weight or best <= node.g):
+            return False
+        self.visited[key] = node.g
+        return True
 
     def _unknown_check(self,succ_node,goal_dict):
         
@@ -104,6 +122,7 @@ class Search:
     #BFS with duplicate check on the state + epistemic formula
     # for novelty checking purpose, we need to move the goal check process at where the node is generated
     def searching(self,problem:Problem,time_out:int,memory_out:int):
+        self._reset_run()
         self.timeout = datetime.timedelta(seconds=time_out)
         self.memoryout = memory_out*1024 
         self.logger.info("starting searching using [%s]",self.search_name)
@@ -111,6 +130,10 @@ class Search:
 
         self.max_goal_num = len(list(problem.goals.keys()))
         self.sorted_goal_list = list(problem.goals.keys())
+        # A round trip may teach an agent something needed by a later action.
+        # Use the same perspective keys for duplicate detection at every price.
+        check_duplicates = self.check_duplicates or any(a.cost == 0 for a in problem.action_schemas.values())
+        cycle_queries = problem.action_perspective_queries() if check_duplicates else {}
         # intitalise unknown goal name
         for key,item in problem.goals.items():
             goal_condition: Condition = item
@@ -138,7 +161,7 @@ class Search:
        
         # init_epistemic_item_set = dict()
         
-        init_node = Search.SearchNode(init_state,remaining_goal_num,init_p_dict,init_path)
+        init_node = self.SearchNode(init_state,remaining_goal_num,init_p_dict,init_path)
         # self.group_eg_dict = self.group_epistemic_goals(problem)
         # self.landmarks_dict = problem.external.generate_constrain_dict(problem,self.group_eg_dict)
 
@@ -162,21 +185,8 @@ class Search:
             #     exit()
             self.logger.debug("path: %s",actions)
 
-            goal_checking = (0 == current_node.remaining_goal)
-            if goal_checking:
-                # self.logger.info(path)
-                actions = [ a  for s,a in path]
-                actions = actions[1:]
-                self.logger.info(f'plan is: {actions}')
-                self.logger.info(f'Goal found')
-                self.result.update({'solvable': True})
-                self.result.update({'running': "SUCC"})
-                self.result.update({'plan':actions})
-                self.result.update({'path_length':len(actions)})
-                self.result.update({'timeout':self.timeout.seconds})
-                self.result.update({'memoryout':self.memoryout})
-                self._finalise_result(problem)
-                return self.result
+            if current_node.remaining_goal == 0:
+                return self._record_solution(problem, current_node)
 
             current_time = datetime.datetime.now()
             delta_time = current_time - start_time
@@ -215,6 +225,9 @@ class Search:
                 return self.result
 
             all_legal_actions,sgp_p_dict = problem.get_all_legal_actions(state,path,sg_p_dict)
+            if cycle_queries:
+                problem.complete_action_perspectives(cycle_queries, path, sgp_p_dict)
+            current_node.perspective_dict = sgp_p_dict
             
             all_legal_action_name = list(all_legal_actions.keys())
             all_legal_action_name.sort()
@@ -226,7 +239,7 @@ class Search:
             self.logger.debug(all_legal_actions.keys())
             self.logger.debug("action generated: %s",all_legal_action_name)
             
-            if self._duplication_check(state,sgp_p_dict):
+            if not check_duplicates or self._duplication_check(current_node):
                 # self.logger.debug("path [%s] get in visited",actions)
                 # self.logger.debug("ep_state_str is [%s]",ep_state_str)
                 self.expanded +=1
@@ -237,15 +250,8 @@ class Search:
                     action :Action = all_legal_actions[action_name]
                 # for action_name,action in all_legal_actions.items():
                     self.logger.debug("action [%s] passed the precondition check", action_name)
-                    # passed the precondition
-                    succ_state = problem.generate_successor(state, action,path)
-                    if not succ_state == None:
-                        
-                        new_path = path + [(succ_state,action_name)]
-                        remaining_goal_num,goal_dict,g_p_dict = problem.is_goal(new_path)
-                        self.goal_checked+=1
-                        # print(action_name)
-                        succ_node = self.SearchNode(succ_state,remaining_goal_num,g_p_dict,new_path)
+                    succ_node, goal_dict = self._successor(problem, current_node, action)
+                    if succ_node is not None:
 
                         if self._unknown_check(succ_node,goal_dict):
                             self.generated += 1
@@ -255,7 +261,6 @@ class Search:
                             
 
                             self.logger.debug("heuristic is: %d" % (h))
-                            g = self._gn(succ_node)
                             self.logger.debug("gn is: %d" % (g))
                             self.logger.debug("remaining is: %d" % (succ_node.remaining_goal))
                             self.logger.debug("fn is: %d" % (fn))
@@ -286,245 +291,42 @@ class Search:
         return self.result
 
     def validating(self,plan,problem:Problem,time_out:int,memory_out:int,save_belief:str=None,schemas=None):
+        self._reset_run()
         self.timeout = datetime.timedelta(seconds=time_out)
-        self.memoryout = memory_out*1024 
-        self.logger.info("starting searching using [%s]",self.search_name)
+        self.memoryout = memory_out * 1024
         start_time = datetime.datetime.now()
+        init = problem.initial_state
+        path = [(init, '')]
+        remaining, _, perspectives = problem.is_goal(path)
+        self.goal_checked += 1
+        node = self.SearchNode(init, remaining, perspectives, path)
 
-        self.max_goal_num = len(list(problem.goals.keys()))
-        # intitalise unknown goal name
-        for key,item in problem.goals.items():
-            goal_condition: Condition = item
-            if goal_condition.condition_type == ConditionType.EP:
-                ep_formula: EP_formula = goal_condition.condition_formula
-                if ep_formula.epf_type == EPFType.EP:
-                    if goal_condition.target_value == Ternary.UNKNOWN:
-                        self.unknown_goal_name.append(key)
-                    # if there is a ! infront of unknown, then the unknown should not be counted
-                    else:
-                        negation_flag = True
-                        for temp_str in ep_formula.ep_query.split(' '):
-                            if temp_str == '!':
-                                negation_flag = not negation_flag
-                            elif temp_str == '$' and negation_flag:
-                                self.unknown_goal_name.append(key)
-        self.logger.debug(f'unknown goal name: {self.unknown_goal_name}')
-                
-        
-        # check whether the initial state is the goal state
-        init_state = problem.initial_state
-        init_path = [(init_state,'')]
-        remaining_goal_num,init_goal_dict,init_p_dict = problem.is_goal(init_path)
-        self.goal_checked +=1
-       
-        # init_epistemic_item_set = dict()
-        
-        init_node = Search.SearchNode(init_state,remaining_goal_num,init_p_dict,init_path)
-        # self.group_eg_dict = self.group_epistemic_goals(problem)
-        # self.landmarks_dict = problem.external.generate_constrain_dict(problem,self.group_eg_dict)
-
-        open_list = PriorityQueue()
-        h = self._h(init_node,init_goal_dict,problem)
-        g = self._gn(init_node)
-        fn = self._f(h,g)
-        open_list.push(item=init_node, priority=fn)
-        
-        
-        while not open_list.isEmpty():
-
-            _ , _, current_node = open_list.pop_full()
-            state = current_node.state
-            sg_p_dict = current_node.perspective_dict
-            path = current_node.path
-            actions = [ a  for s,a in path]
-            actions = actions[1:]
-
-
-            # if save_belief:
-            #     belief_keys = [key for key in sg_p_dict.keys() if "o [" not in key]
-            #     belief_data = []
-
-            #     # Collect all possible keys that appear in any belief world
-            #     all_world_keys = set()
-            #     for key in belief_keys:
-            #         for idx, world in enumerate(sg_p_dict[key]):
-            #             for k in world.keys():
-            #                 if not schemas or any(s in k for s in schemas):
-            #                     all_world_keys.add(k)
-
-
-            #     # Sort for consistency
-            #     all_world_keys = sorted(all_world_keys)
-
-            #     # Build rows
-            #     for belief_key in belief_keys:
-            #         for i, world in enumerate(sg_p_dict[belief_key]):
-            #             row = {"Belief Key": belief_key, "World Index": i}
-            #             for k in all_world_keys:
-            #                 if not schemas or any(s in k for s in schemas):
-            #                     v = world.get(k, "")
-            #                     if hasattr(v, "name"):
-            #                         v = v.name
-            #                     elif not isinstance(v, str):
-            #                         v = str(v)
-            #                     row[k] = v
-            #             belief_data.append(row)
-
-            #     # Write to CSV
-            #     with open(save_belief, mode='w', newline='') as file:
-            #         fieldnames = ["Belief Key", "World Index"] + all_world_keys
-            #         writer = csv.DictWriter(file, fieldnames=fieldnames)
-            #         writer.writeheader()
-            #         for row in belief_data:
-            #             writer.writerow(row)
-
-            #     print(f"Saved belief data to {save_belief}")
-                
-
-            # if len(path) > 8:
-            #     raise ValueError("exceed length")
-            self.logger.debug("path: %s",actions)
-            self.logger.debug(current_node.remaining_goal)
-            goal_checking = (0 == current_node.remaining_goal)
-            if goal_checking:
-                #print("goal found")
-                # self.logger.info(path)
-                actions = [ a  for s,a in path]
-                actions = actions[1:]
-                self.logger.info(f'plan is: {actions}')
-                self.logger.info(f'Goal found')
-                self.result.update({'solvable': True})
-                self.result.update({'plan':actions})
-                self.result.update({'path_length':len(actions)})
-                self.result.update({'timeout':self.timeout.seconds})
-                self.result.update({'memoryout':self.memoryout})
-                self._finalise_result(problem)
-                if_valid = True
-                # if if_valid:
-                #     print("goal found")
-                # else:
-                #     print("The input plan not valid")
-                # return self.result
-
-            current_time = datetime.datetime.now()
-            delta_time = current_time - start_time
-            process = psutil.Process(os.getpid())
-
-            # Get the memory usage (in bytes)
-            memory_info = process.memory_info()
-            current_memory_usage = memory_info.rss  # resident set size in bytes
-
-            # Convert bytes to MB for easier interpretation
-            usage = current_memory_usage / (1024 * 1024)
-
-            if delta_time > self.timeout:
-                actions = [ a  for s,a in path]
-                actions = actions[1:]
-                self.logger.info(f'Problem cannot be solved in the given time ({self.timeout.seconds}).')
-                self.result.update({'plan':[]})
-                self.result.update({'path_length':len(actions)})
-                self.result.update({'solvable': False})
-                self.result.update({'running': "TIMEOUT"})
-                self.result.update({'timeout':self.timeout.seconds})
-                self.result.update({'memoryout':self.memoryout})
-                self._finalise_result(problem)
-                if if_valid:
-                    print("goal found")
-                else:
-                    print("The input plan not valid")
-                return self.result
-            elif usage > self.memoryout:
-                actions = [ a  for s,a in path]
-                actions = actions[1:]
-                self.logger.info(f'Problem cannot be solved in the given memory ({self.memoryout}MB).')
-                self.result.update({'plan':[]})
-                self.result.update({'path_length':len(actions)})
-                self.result.update({'solvable': False})
-                self.result.update({'running': "MEMORYOUT"})
-                self.result.update({'timeout':self.timeout.seconds})
-                self.result.update({'memoryout':self.memoryout})
-                self._finalise_result(problem)
-                # if if_valid:
-                #     print("goal found")
-                # else:
-                #     print("The input plan not valid")
-                return self.result
-
-            all_legal_actions,sgp_p_dict = problem.get_all_legal_actions(state,path,sg_p_dict)#########keep
-
-            all_legal_action_name = list(all_legal_actions.keys())
-            all_legal_action_name.sort()
-            filtered_action_name = self.action_filter(problem,all_legal_action_name)############
-            if len(path) - 1 >= len(plan):
-                if_valid = False
+        # Replay every supplied action, including repetitions and any suffix after a goal.
+        # Search pruning and queue priorities have no role in checking a fixed plan.
+        status = "INVALID"
+        for action_name in plan:
+            if datetime.datetime.now() - start_time > self.timeout:
+                status = "TIMEOUT"
                 break
-            
-            # print(plan[len(path)-1])
-            # print(filtered_action_name)
-            pass_action_filter = True
-            if plan[len(path)-1] in filtered_action_name:
-                filtered_action_name = [plan[len(path)-1]]
-            else:
-                if_valid = False
-                pass_action_filter = False
+            if psutil.Process(os.getpid()).memory_info().rss > self.memoryout * 1024 * 1024:
+                status = "MEMORYOUT"
+                break
 
-                #print("The input plan not valid")
+            legal, node.perspective_dict = problem.get_all_legal_actions(node.state, node.path, node.perspective_dict)
+            if action_name not in legal:
+                break
+            self.expanded += 1
+            self.branch_factors.append(len(legal))
+            successor, _ = self._successor(problem, node, legal[action_name])
+            if successor is None:
+                break
+            node = successor
+            self.generated += 1
+        else:
+            if node.remaining_goal == 0:
+                status = "SUCC"
 
-            # print(filtered_action_name)
-            # print("-------------")
-            # print(filtered_action_name,plan[len(path)-1],len(path))
-            
-            self.logger.debug(sgp_p_dict.keys())
-            self.logger.debug(sgp_p_dict)
-            self.logger.debug("action generated: %s",all_legal_actions.keys())
-            
-            if pass_action_filter and self._duplication_check(state,sgp_p_dict):
-                # self.logger.debug("path [%s] get in visited",actions)
-                # self.logger.debug("ep_state_str is [%s]",ep_state_str)
-                self.expanded +=1
-                self.branch_factors.append(len(list(all_legal_actions.keys())))
-                temp_successor = 0
-                temp_actions = []
-                for action_name in filtered_action_name:
-                    action :Action = all_legal_actions[action_name]
-                # for action_name,action in all_legal_actions.items():
-                    self.logger.debug("action [%s] passed the precondition check", action_name)
-                    # passed the precondition
-                    succ_state = problem.generate_successor(state, action,path)
-                    # print(succ_state)
-                    if not succ_state == None:
-                        
-                        new_path = path + [(succ_state,action_name)]
-                        remaining_goal_num,goal_dict,g_p_dict = problem.is_goal(new_path)
-                        self.goal_checked+=1
-                        succ_node = self.SearchNode(succ_state,remaining_goal_num,g_p_dict,new_path)
-
-                        if self._unknown_check(succ_node,goal_dict):
-                            self.generated += 1
-                            h = self._h(succ_node,goal_dict,problem)
-                            g = self._gn(succ_node)
-                            fn = self._f(h,g)
-                            
-
-                            self.logger.debug("heuristic is: %d" % (h))
-                            g = self._gn(succ_node)
-                            self.logger.debug("gn is: %d" % (g))
-                            self.logger.debug("remaining is: %d" % (succ_node.remaining_goal))
-                            
-                            open_list.push(item=succ_node, priority=fn)
-                            temp_successor +=1
-                            temp_actions.append(action_name)
-                        else:
-                            self.pruned_by_unknown +=1
-                            
-                    else:
-                        self.logger.debug("successor node been pruned due to exceeds the function range: %s",action_name)
-                self.logger.debug('successor: [%s] with actions [%s]',temp_successor,temp_actions)
-            else:
-                self.pruned_by_visited += 1
-                # print(self.pruned_by_visited)
-                self.logger.debug("path [%s] already visited",actions)
-            # self.logger.debug(open_list.count)
+        sg_p_dict = node.perspective_dict
 
         if save_belief:
             belief_keys = [key for key in sg_p_dict.keys() if "o [" not in key]
@@ -566,19 +368,11 @@ class Search:
 
             print(f"Saved belief data to {save_belief}")
         
-        self.logger.info(f'Problem is not solvable') #
-        self.result.update({'plan':[]})
-        self.result.update({'path_length':0})
-        self.result.update({'solvable': False})
-        self.result.update({'timeout':self.timeout.seconds})
-        self.result.update({'memoryout':self.memoryout})
+        if status == "SUCC":
+            return self._record_solution(problem, node)
+        self.result.update(solvable=False, running=status, plan=[], path_length=0,
+                           plan_cost=None, timeout=self.timeout.seconds, memoryout=self.memoryout)
         self._finalise_result(problem)
-        self.logger.debug(self.result)
-        # if if_valid:
-        #     print("goal found")
-        # else:
-        #     print("The input plan not valid")
-
         return self.result
     
     

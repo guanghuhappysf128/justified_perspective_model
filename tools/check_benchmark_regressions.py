@@ -234,6 +234,7 @@ def format_result_row(record: dict[str, Any]) -> str:
     payload = record.get("solver_result") or {}
     solved = payload.get("solvable")
     path_length = payload.get("path_length")
+    plan_cost = payload.get("plan_cost")
     search_time = payload.get("search_time")
     status = record["status"]
     verdict = "PASS" if record["passed"] else "FAIL"
@@ -242,6 +243,8 @@ def format_result_row(record: dict[str, Any]) -> str:
         detail.append(f"solved={solved}")
     if path_length is not None:
         detail.append(f"len={path_length}")
+    if plan_cost is not None:
+        detail.append(f"cost={plan_cost}")
     if search_time is not None:
         detail.append(f"search={search_time}s")
     if status == "error" and record["stderr"]:
