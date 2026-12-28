@@ -69,10 +69,55 @@ const StateSequence &make_observation_sequence(
     }
     StateSequence observations;
     observations.reserve(parent_sequence.size());
-    for (const auto &state : parent_sequence)
-        observations.push_back(observe_state(task, state, agent));
+    const bool revised = uses_revised_jp(task);
+    for (const auto& state : parent_sequence) {
+        // A raw observation becomes a total, possibly unknown input to the next view.
+        if (revised && std::find(state.begin(), state.end(), UNSEEN_VALUE) != state.end()) {
+            auto completed = state;
+            std::replace(completed.begin(), completed.end(), UNSEEN_VALUE, HAVENT_SEEN_VALUE);
+            observations.push_back(observe_state(task, completed, agent));
+        } else {
+            observations.push_back(observe_state(task, state, agent));
+        }
+    }
     auto [it, _inserted] = context.observations.emplace(std::move(key), std::move(observations));
     return it->second;
+}
+
+// A projection uses a fixed horizon. Fill each gap from its past sighting
+// until the first contradiction, then fill the unresolved suffix backwards.
+// A sighting of an unknown is still a boundary and protects blind memory.
+StateSequence project(const Task& task, const StateSequence& observations, const std::string& agent) {
+    const auto size = observations.size();
+    StateSequence result(size, std::vector<int>(task.variables.size(), HAVENT_SEEN_VALUE));
+    auto evidence = observations;
+    for (std::size_t v = 0; v < task.variables.size(); ++v) {
+        const auto ruled_out = [&](std::size_t t, int candidate) {
+            if (candidate == HAVENT_SEEN_VALUE) return false;
+            // Only the actual observation and this one candidate are available.
+            evidence[t][v] = candidate;
+            const bool visible = is_visible(task, evidence[t], agent, static_cast<int>(v));
+            evidence[t][v] = UNSEEN_VALUE;
+            return visible;
+        };
+        std::size_t first = 0;
+        for (std::size_t q = 0; q <= size; ++q) {
+            if (q < size && observations[q][v] == UNSEEN_VALUE) continue;
+            if (first > 0) {
+                const int past = observations[first - 1][v];
+                while (first < q && !ruled_out(first, past)) result[first++][v] = past;
+            }
+            if (q == size) break;
+            const int future = observations[q][v];
+            result[q][v] = future;
+            for (std::size_t t = q; t > first; --t) {
+                if (ruled_out(t - 1, future)) break;
+                result[t - 1][v] = future;
+            }
+            first = q + 1;
+        }
+    }
+    return result;
 }
 
 const StateSequence &make_perspective_sequence(
@@ -86,6 +131,10 @@ const StateSequence &make_perspective_sequence(
     auto cached = context.perspectives.find(key);
     if (cached != context.perspectives.end()) {
         return cached->second;
+    }
+    if (uses_revised_jp(task)) {
+        auto row = project(task, observations, agent);
+        return context.perspectives.emplace(std::move(key), std::move(row)).first->second;
     }
     StateSequence perspective;
     perspective.reserve(observations.size());

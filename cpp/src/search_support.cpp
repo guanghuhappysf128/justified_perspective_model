@@ -1,4 +1,5 @@
 #include "jpm/search_support.hpp"
+#include "jpm/visibility.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -184,6 +185,7 @@ DuplicateKey::DuplicateKey(const Task& task) : task(task) {
     const auto collect = [&](const std::shared_ptr<EpFormula>& formula) {
         if (formula && seen.insert(formula->query).second) queries.push_back(formula.get());
     };
+    for (const auto& goal : task.goals) collect(goal.epistemic);
     for (const auto& action : task.actions) {
         if (action.has_unsupported_epistemic) continue;
         for (const auto& condition : action.preconditions) collect(condition.epistemic);
@@ -196,6 +198,7 @@ std::string DuplicateKey::operator()(const StateSequence& path, EvalContext& con
         if (formula->kind == FormulaKind::Jp) evaluate_jp_formula(task, path, *formula, context);
         else evaluate_ep_formula(task, path, *formula, context);
     }
+    if (uses_revised_jp(task)) retain_retrospective_history(task, context);
     return duplicate_key(path.back(), context);
 }
 

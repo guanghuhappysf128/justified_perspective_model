@@ -1,5 +1,6 @@
 #include "jpm/transition.hpp"
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <vector>
@@ -143,6 +144,12 @@ std::optional<std::vector<int>> successor(
         }
         StateSequence epistemic_sequence = state_sequence;
         epistemic_sequence.push_back(next);
+        // All simultaneous JP assignments must read the same horizon.
+        const bool pending_read = std::any_of(epistemic_effects.begin(), epistemic_effects.end(),
+            [&](const Effect* e) {
+                return e->epistemic->kind == FormulaKind::Jp &&
+                       next.at(e->epistemic->variable) == UNSEEN_VALUE;
+            });
         for (const Effect *effect : epistemic_effects) {
             if (effect->effect != EffectKind::Assign) {
                 return std::nullopt;
@@ -151,8 +158,7 @@ std::optional<std::vector<int>> successor(
             if (effect->epistemic->kind == FormulaKind::Jp) {
                 // A relay may read its own pending target. In that case the
                 // message is the speaker's belief immediately before the action.
-                const int source_id = effect->epistemic->variable;
-                const auto& read_from = epistemic_sequence.back()[source_id] == UNSEEN_VALUE
+                const auto& read_from = pending_read
                     ? state_sequence : epistemic_sequence;
                 int source = evaluate_jp_formula(task, read_from, *effect->epistemic, context);
                 if (source < 0) {

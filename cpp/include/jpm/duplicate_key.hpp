@@ -1,6 +1,7 @@
 #pragma once
 #include "jpm/evaluator.hpp"
 
+void retain_retrospective_history(const Task& task, EvalContext& context);
 std::string duplicate_key(const std::vector<int>& global_state, const EvalContext& context);
 
 // Grounded action queries are fixed during search, including those hidden by

@@ -1,4 +1,5 @@
 #include "jpm/fpddl.hpp"
+#include "jpm/visibility.hpp"
 #include "jpm/individual_replay.hpp"
 #include "jpm/search.hpp"
 #include "jpm/search_algorithm.hpp"
@@ -63,9 +64,10 @@ void cap_address_space(std::size_t mib) {
 #endif
 }
 
-void report(const ReplayResult& result, double elapsed) {
+void report(const ReplayResult& result, double elapsed, bool revised) {
     auto& out = std::cout;
-    out << "{\"backend\":\"cpp\",\"running\":";
+    out << "{\"backend\":\"cpp\",\"jp_model\":\"" << (revised ? "revised" : "legacy")
+        << "\",\"running\":";
     quoted(out, result.status);
     out << ",\"solvable\":" << (result.status == "SUCC" ? "true" : result.status == "UNSOLVED" ? "false" : "null")
         << ",\"valid\":" << (result.status == "SUCC" ? "true" : result.status == "INVALID" ? "false" : "null")
@@ -95,7 +97,7 @@ void report(const ReplayResult& result, double elapsed) {
 
 void print_usage(std::ostream& out) {
     out << "jpm_cpp_solver (--domain DOMAIN --problem PROBLEM | --task INDIVIDUAL.json)\n"
-        << "  [--search ALGORITHM] [--timeout SEC] [--memory-mib MIB]\n"
+        << "  [--jp-model auto|legacy|revised] [--search ALGORITHM] [--timeout SEC] [--memory-mib MIB]\n"
         << "  [--plan-actions 'first action,second action' | --replay ACTION ...]\n";
     out << "Individual search: ";
     for (const auto& name : available_search_algorithm_names()) out << name << ' ';
@@ -105,6 +107,7 @@ void print_usage(std::ostream& out) {
 int main(int argc, char** argv) {
     try {
         SearchOptions individual;
+        JPModel model = JPModel::Auto;
         individual.algorithm = "bfsdc";
         std::string domain, problem, task_path;
         std::optional<std::vector<std::string>> plan;
@@ -118,7 +121,13 @@ int main(int argc, char** argv) {
             else if (arg == "--domain" || arg == "-d") domain = value();
             else if (arg == "--problem" || arg == "-p") problem = value();
             else if (arg == "--search" || arg == "-s") individual.algorithm = value();
-            else if (arg == "--max-expanded") {
+            else if (arg == "--jp-model") {
+                const auto name = value();
+                if (name == "revised") model = JPModel::Revised;
+                else if (name == "legacy") model = JPModel::Legacy;
+                else if (name == "auto") model = JPModel::Auto;
+                else throw std::invalid_argument("expected --jp-model auto, revised or legacy");
+            } else if (arg == "--max-expanded") {
                 individual.max_expanded = number<int>(value(), arg);
                 if (individual.max_expanded < 0) throw std::invalid_argument("max expanded must be nonnegative");
             } else if (arg == "--search-options-json") {
@@ -152,10 +161,12 @@ int main(int argc, char** argv) {
         if (!domain.empty() && fpddl_requires_groups(domain, problem))
             throw std::invalid_argument("this planner supports individual beliefs only");
         auto task = task_path.empty() ? load_individual_fpddl(domain, problem) : load_task(task_path);
+        task.jp_model = model;
+        const bool revised = uses_revised_jp(task);
         if (plan) {
             auto start = Clock::now();
             auto result = replay_individual(task, *plan, individual.timeout_seconds);
-            report(result, std::chrono::duration<double>(Clock::now() - start).count());
+            report(result, std::chrono::duration<double>(Clock::now() - start).count(), revised);
             return 0;
         }
         return solve(task, individual);

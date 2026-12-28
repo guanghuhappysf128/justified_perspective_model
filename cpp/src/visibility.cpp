@@ -88,6 +88,14 @@ bool has_boolean_visibility_model(const std::string& name) {
            (name == ALL_VISIBLE_MODEL || visibility_registry().count(name));
 }
 
+bool uses_revised_jp(const Task& task) {
+    if (task.jp_model == JPModel::Legacy) return false;
+    if (has_boolean_visibility_model(task.visibility_model)) return true;
+    if (task.jp_model == JPModel::Revised)
+        throw std::invalid_argument("Revised JP needs literal observations. Use --jp-model legacy.");
+    return false;
+}
+
 std::string read_visibility_model(const std::filesystem::path& domain) {
     const auto config = domain.parent_path() / "visibility.json";
     std::ifstream stream(config);

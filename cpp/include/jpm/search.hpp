@@ -20,6 +20,8 @@ struct SearchResult {
     int goal_checked = 0;
     std::string search;
     std::string message;
+    std::string jp_model;
+    double search_time = 0;
 };
 
 struct SearchOptions {
@@ -44,7 +46,8 @@ void print_result(
     const std::string &search = "",
     const std::string &message = "",
     int path_length = -1,
-    std::optional<ActionCost> plan_cost = std::nullopt);
+    std::optional<ActionCost> plan_cost = std::nullopt,
+    const std::string &jp_model = "", double search_time = 0);
 
 int solve(Task &task, const SearchOptions &options);
 int solve(Task &task, int timeout_seconds, int max_expanded);

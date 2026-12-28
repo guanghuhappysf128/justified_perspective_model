@@ -56,19 +56,15 @@ if(NOT JPM_CPP_SEARCH_SOURCES)
     message(FATAL_ERROR "At least one JPM C++ search algorithm must be enabled")
 endif()
 
-add_executable(jpm_cpp_solver
+add_library(jpm_individual OBJECT
     src/task.cpp
     src/visibility.cpp
     src/fpddl_task.cpp
     src/individual_replay.cpp
-    src/jpm_cpp_solver.cpp
     src/evaluator.cpp
-    src/search.cpp
-    src/search_algorithm.cpp
     src/search_support.cpp
-    src/task_loader.cpp
+    src/retrospective_key.cpp
     src/transition.cpp
-    ${JPM_CPP_SEARCH_SOURCES}
     ../benchmarks/bbl/visibility.cpp
     ../benchmarks/coin/visibility.cpp
     ../benchmarks/corridor/visibility.cpp
@@ -85,16 +81,25 @@ add_executable(jpm_cpp_solver
     ../converted_from_epddl/collaboration_through_communication/visibility.cpp
 )
 
-target_include_directories(jpm_cpp_solver PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-)
+target_include_directories(jpm_individual PUBLIC include)
+target_compile_options(jpm_individual PRIVATE -Wall -Wextra -Wpedantic)
 
+add_executable(jpm_cpp_solver src/jpm_cpp_solver.cpp src/search.cpp src/search_algorithm.cpp
+    src/task_loader.cpp ${JPM_CPP_SEARCH_SOURCES})
+target_link_libraries(jpm_cpp_solver PRIVATE jpm_individual)
 target_compile_options(jpm_cpp_solver PRIVATE -Wall -Wextra -Wpedantic)
 
 include(CTest)
 if(BUILD_TESTING)
-    add_executable(individual_tests ../tests/native_individual.cpp src/individual_replay.cpp
-        src/evaluator.cpp src/visibility.cpp src/transition.cpp src/task.cpp src/search_support.cpp)
-    target_include_directories(individual_tests PRIVATE include)
+    add_executable(individual_tests ../tests/native_individual.cpp)
+    target_link_libraries(individual_tests PRIVATE jpm_individual)
     add_test(NAME individual_epistemic_semantics COMMAND individual_tests)
+    add_executable(communication_tests ../tests/native_communication.cpp)
+    target_link_libraries(communication_tests PRIVATE jpm_individual)
+    add_test(NAME communication_privacy COMMAND communication_tests "${CMAKE_CURRENT_SOURCE_DIR}/..")
+    find_package(Python3 3.8 QUIET COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME individual_cli COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../tests/native_cli.py" $<TARGET_FILE:jpm_cpp_solver>)
+    endif()
 endif()

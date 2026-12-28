@@ -71,6 +71,8 @@ struct Action {
     ActionCost cost = 1;
 };
 
+enum class JPModel { Auto, Legacy, Revised };
+
 struct Task {
     std::string domain;
     std::string problem;
@@ -86,6 +88,7 @@ struct Task {
     // native FPDDL from materializing an exponential list of allowed chains.
     std::optional<std::unordered_set<std::string>> nesting_base;
     std::unordered_map<std::string, int> nesting_levels;
+    JPModel jp_model = JPModel::Auto;
 };
 
 using StateSequence = std::vector<std::vector<int>>;

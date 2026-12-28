@@ -23,9 +23,94 @@ int read(const Task& t, const StateSequence& path, std::string query, EvalContex
     return evaluate_jp_formula(t, path, f, context);
 }
 
+void revised_examples() {
+    constexpr int unknown = HAVENT_SEEN_VALUE;
+    VisibilityModelRegistration number("number", [](const Task&, const std::vector<int>& s,
+                                                    const std::string& agent, const Variable& var) {
+        return var.name == "peek" || (agent == "a" && (s[0] == 1 || s[1] == 3)) ||
+               (agent == "b" && s[0] == 2);
+    });
+    Task t;
+    t.visibility_model = "number";
+    t.variables.resize(2);
+    t.variables[0].name = "peek";
+    t.variables[1].name = "v";
+    const StateSequence history{{0,2}, {1,2}, {0,2}, {2,2}, {0,2}, {0,3}, {0,4}, {2,4}, {0,4}, {1,4}};
+    for (int horizon : {7, 8, 9}) {
+        const StateSequence path(history.begin(), history.begin() + horizon + 1);
+        EvalContext views;
+        const int learned = horizon == 9 ? 4 : unknown;
+        require(read(t, path, "b [a] b [b]", views) == learned, "blind sighting and later reveal");
+        const auto& a = views.named_perspectives.at("f [a] ");
+        const auto& b = views.named_perspectives.at("f [a] f [b] ");
+        for (int i = 0; i <= horizon; ++i) {
+            require(a[i][1] == (i < 5 ? 2 : i == 5 ? 3 : learned), "A's full history");
+            require(b[i][1] == (i < 7 ? 2 : learned), "B's full history under A");
+        }
+        EvalContext again;
+        read(t, a, "b [a]", again);
+        require(again.named_perspectives.at("f [a] ") == a, "idempotence");
+    }
+    EvalContext blind;
+    require(read(t, {{2, UNSEEN_VALUE}, {0, 4}}, "b [b]", blind) == unknown,
+            "a blind sighting cannot borrow a hidden subsequent input");
+    require(blind.named_perspectives.at("o [b] ")[0][1] == unknown, "completion before observation");
+
+    // Only A knows the alarm rule. Peeks on opposite sides of silence at
+    // the armed display yield identical latest rows and identical seen bits.
+    VisibilityModelRegistration display("display", [](const Task&, const std::vector<int>& s,
+                                                      const std::string& agent, const Variable& var) {
+        return var.name == "peek" || (agent == "a" && (s[0] == 1 || (s[0] == 3 && s[1] == 4))) ||
+               (agent == "b" && s[0] == 2);
+    });
+    t.visibility_model = "display";
+    Condition nested;
+    nested.kind = ConditionKind::Epistemic;
+    nested.epistemic = std::make_shared<EpFormula>();
+    nested.epistemic->kind = FormulaKind::Jp;
+    nested.epistemic->variable = 1;
+    nested.epistemic->query = "b [a] b [b]";
+    Condition disabled;
+    disabled.var = 0;
+    disabled.value = 1;
+    t.actions.push_back({"check", {disabled, nested}, {}});
+    const auto key = [&](const StateSequence& path) {
+        EvalContext views;
+        return DuplicateKey(t)(path, views);
+    };
+    StateSequence early{{0,4}, {2,4}, {3,2}, {0,4}, {0,4}};
+    StateSequence late{{0,4}, {0,4}, {3,2}, {2,4}, {0,4}};
+    require(key(early) != key(late), "disabled action needs the order of the observations");
+    const auto before = key(late);
+    late.push_back(late.back());
+    require(key(late) == before, "consecutive repetitions collapse");
+    early.push_back({1,4});
+    late.push_back({1,4});
+    EvalContext left, right;
+    require(read(t, early, "b [a] b [b]", left) == unknown, "alarm blocks earlier peek");
+    require(read(t, late, "b [a] b [b]", right) == 4, "later peek resolves");
+
+    // In the public-cue special case, the extra key only needs a sighting bit.
+    VisibilityModelRegistration coin("native_coin", [](const Task&, const std::vector<int>& s,
+                                                       const std::string& agent, const Variable& var) {
+        return var.name == "peek" || (agent == "a" && s[0] == 1) || (agent == "b" && s[0] == 2);
+    });
+    t.visibility_model = "native_coin";
+    const StateSequence blank{{0,2}}, peek{{0,2}, {2,2}, {0,2}};
+    require(key(blank) != key(peek), "return must not erase a blind peek");
+    require(key(peek) == key({{0,2}, {2,2}, {0,2}, {2,2}, {0,2}}), "repeated public peeks merge");
+    EvalContext seen;
+    require(read(t, {{0,2}, {2,2}, {0,2}, {1,2}}, "b [a] b [b]", seen) == 2,
+            "reveal after public peek");
+    t.visibility_model = "display";
+    nested.epistemic->query = "b [a] b [b] b [a]";
+    require(key(blank) != key(peek), "deeper histories retain intermediate sightings");
+}
+
 void check() {
     VisibilityModelRegistration observer("individual-test", observes);
     Task t;
+    t.jp_model = JPModel::Legacy;
     t.visibility_model = "individual-test";
     t.variables.resize(2);
     t.variables[0].name = "phase";
@@ -129,6 +214,6 @@ void check() {
 }
 
 int main() {
-    try { check(); }
+    try { check(); revised_examples(); }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

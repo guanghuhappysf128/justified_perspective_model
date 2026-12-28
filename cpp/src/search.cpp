@@ -1,4 +1,5 @@
 #include "jpm/search.hpp"
+#include "jpm/visibility.hpp"
 
 #include "jpm/evaluator.hpp"
 #include "jpm/duplicate_key.hpp"
@@ -326,7 +327,7 @@ void print_result(const SearchResult &result) {
         result.search,
         result.message,
         result.path_length,
-        result.plan_cost);
+        result.plan_cost, result.jp_model, result.search_time);
 }
 
 void print_result(
@@ -342,8 +343,11 @@ void print_result(
     const std::string &search,
     const std::string &message,
     int path_length,
-    std::optional<ActionCost> plan_cost) {
+    std::optional<ActionCost> plan_cost,
+    const std::string &jp_model, double search_time) {
     std::cout << "{\n";
+    std::cout << "  \"jp_model\": \"" << json_escape(jp_model) << "\",\n";
+    std::cout << "  \"search_time\": " << search_time << ",\n";
     std::cout << "  \"solvable\": " << (solvable ? "true" : "false") << ",\n";
     std::cout << "  \"running\": \"" << json_escape(running) << "\",\n";
     std::cout << "  \"plan\": [";
@@ -373,7 +377,10 @@ void print_result(
 
 int solve(Task &task, const SearchOptions &options) {
     std::unique_ptr<SearchAlgorithm> algorithm = make_search_algorithm(options.algorithm);
+    const auto start = std::chrono::steady_clock::now();
     SearchResult result = algorithm->search(task, options);
+    result.search_time = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    result.jp_model = uses_revised_jp(task) ? "revised" : "legacy";
     if (result.search.empty()) {
         result.search = algorithm->name();
     }

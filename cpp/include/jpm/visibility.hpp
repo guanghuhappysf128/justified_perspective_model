@@ -28,6 +28,7 @@ std::vector<int> observe_state(const Task&, const std::vector<int>&, const std::
 
 std::string detect_visibility_model_name(const Task &task);
 bool has_visibility_model(const std::string &name);
+bool uses_revised_jp(const Task& task);
 bool has_boolean_visibility_model(const std::string &name);
 std::string read_visibility_model(const std::filesystem::path& domain);
 

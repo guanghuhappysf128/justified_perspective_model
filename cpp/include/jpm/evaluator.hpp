@@ -9,7 +9,7 @@ struct EvalContext {
     std::unordered_map<std::string, StateSequence> observations;
     std::unordered_map<std::string, StateSequence> perspectives;
     std::unordered_map<std::string, StateSequence> named_perspectives;
-    // A belief temporarily rejected by visibility can become observable again.
+    // Legacy retrieval state or the additional revised observation summaries.
     std::unordered_map<std::string, std::vector<int>> retrieval_memory;
 };
 
