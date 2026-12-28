@@ -22,7 +22,8 @@ from util import evaluation,compareTernary,bool2Ternary_dict,format_JPstr2Perspe
 from util import special_value
 from util import USSequence,HSSequence,NestingUpdate,inNestingBase
 
-class EpistemicModel:
+class _EpistemicQueries:
+    """Query parsing, observations and path-local caching shared by both JP models."""
 
     
     
@@ -104,7 +105,7 @@ class EpistemicModel:
                     raise ValueError("variable_name is not in the local state",variable_name,local_state)
                 else:
                     value2 = local_state[variable_name]
-                    result_dict[key] = evaluation(self.logger,operator,value2,target_value) == Ternary.TRUE
+                    result_dict[key] = self._evaluate_belief(condition, value2, target_value) == Ternary.TRUE
         # self.logger.debug(result_dict)
         # self.logger.debug(p_dict)
         return result_dict,p_dict
@@ -172,86 +173,21 @@ class EpistemicModel:
         else:
             raise ValueError("Wrong JP group type")
         
-    def generate_ps(self,os_key_str, os,parent_ps, input_ps):
-        ps_key_str = str_replace_last(os_key_str,"o ","f ")
-        if ps_key_str in input_ps.keys():
-            return input_ps[ps_key_str],ps_key_str
-        
-        if ps_key_str in input_ps.keys():
-            return
-        ps = []
-        for i in range(len(os)):
-            temp_ps = self.generate_p(os[:i+1],parent_ps[:i+1])
-            ps.append(temp_ps)
-        input_ps[ps_key_str] = ps
-        return ps,ps_key_str
-        
-    
-    def generate_p(self,partial_os,partial_ps):
-        new_state = partial_os[-1].copy()
-        for key,value in new_state.items():
-            if value == special_value.UNSEEN:
-                # new_state[key] = self.(agent_id,key,partial_os,partial_ps)
-                
-                ts = self.identify_last_seen_timestamp(key,partial_os)
-                new_state[key] = self.retrieval_function(partial_ps,ts,key)
-                if key == 'dir b':
-                    
-                    self.logger.debug("partial_os: %s",partial_os)
-                    self.logger.debug("partial_ps: %s",partial_ps)
-                    self.logger.debug("ts: %s",ts)
-                    # self.logger.debug("new_state: %s",new_state)
-                    self.logger.debug("key: %s",key)
-                    self.logger.debug("value: %s",new_state[key])
-                    # self.logger.debug(partial_ps)
-                    # self.logger.debug(ts)
-                    # self.logger.debug(new_state[key])
-        return new_state
-    
-    def retrieval_function(self,partial_ps, ts, variable_name):
-        temp_ts = ts
-        if temp_ts < 0:
-            return special_value.HAVENT_SEEN
-        while temp_ts >= 0:
-            if variable_name in partial_ps[temp_ts].keys():
-                if partial_ps[temp_ts][variable_name] == special_value.HAVENT_SEEN:
-                    temp_ts += -1
-                elif partial_ps[temp_ts][variable_name] == special_value.UNSEEN:
-                    raise ValueError("variable is not seen by the agent, should not happen",variable_name,partial_ps,temp_ts)
-                else:
-                    return partial_ps[temp_ts][variable_name]
-            else:
-                raise ValueError("variable is not in the observation list",variable_name,partial_ps,ts)
-        
-        temp_ts = ts + 1
-        while temp_ts < len(partial_ps):
-            if variable_name in partial_ps[temp_ts].keys():
-                if partial_ps[temp_ts][variable_name] == special_value.HAVENT_SEEN:
-                    temp_ts += 1
-                elif partial_ps[temp_ts][variable_name] == special_value.UNSEEN:
-                    raise ValueError("variable is not seen by the agent, should not happen",variable_name,partial_ps,temp_ts)
-                else:
-                    return partial_ps[temp_ts][variable_name]
-            else:
-                raise ValueError("variable is not in the observation list",variable_name,partial_ps,ts)
-        return special_value.HAVENT_SEEN
+    def generate_ps(self, os_key_str, os, parent_ps, input_ps, agent_index=None):
+        ps_key_str = str_replace_last(os_key_str, "o ", "f ")
+        if ps_key_str not in input_ps:
+            input_ps[ps_key_str] = self._project(agent_index, parent_ps, os)
+        return input_ps[ps_key_str], ps_key_str
 
+    def _project(self, agent_index, states, observations):
+        raise NotImplementedError
 
-                
-                
-                
-    def identify_last_seen_timestamp(self,variable_name,partial_os):
-        length = len(partial_os)
-        for i in range(length):
-            ts = length-i-1
-            if variable_name in partial_os[ts].keys():
-                if not partial_os[ts][variable_name] == special_value.UNSEEN:
-                    return ts
-            else:
-                raise ValueError("variable is not in the observation list",variable_name,ts)
-        return -1
-                 
-        
+    def _evaluate_belief(self, condition, left, right):
+        return evaluation(self.logger, condition.condition_operator, left, right)
+
+    def _sees(self, observation, variable):
+        return variable in observation
+
     def handle_ps_from_jp_single(self,jp_type,agent_index,rest_eq_str, parent_prefix,state_sequence, nesting_base, input_ps):
         # os_key_str = parent_prefix + "o ["+agent_index + "] "
         # if os_key_str in input_ps.keys():
@@ -288,7 +224,7 @@ class EpistemicModel:
                 return 
                 
         elif jp_type == EpistemicType.Belief:
-            ps,ps_key_str = self.generate_ps(os_key_str, os,state_sequence, input_ps)
+            ps,ps_key_str = self.generate_ps(os_key_str, os, state_sequence, input_ps, agent_index)
             if rest_eq_str == "":
                 return
             else:
@@ -392,13 +328,13 @@ class EpistemicModel:
                 # this is the last level, we need to evaluate the condition
                 operator = condition.condition_operator
                 variable1_name = condition.condition_variable
-                return bool2Ternary_dict[variable1_name in os[-1].keys()]
+                return bool2Ternary_dict[self._sees(os[-1], variable1_name)]
             else:
                 # it means there is still nesting query
                 return bool2Ternary_dict[self.eval_eq(rest_eq_str,condition, os_key_str, os,new_nesting_base, input_ps)!= Ternary.UNKNOWN]
                 
         elif ep_type == EpistemicType.Belief:
-            ps,ps_key_str = self.generate_ps(os_key_str, os,state_sequence, input_ps)
+            ps,ps_key_str = self.generate_ps(os_key_str, os, state_sequence, input_ps, agent_index)
             if rest_eq_str == '':
                 # this is the last level, we need to evaluate the condition
                 operator = condition.condition_operator
@@ -412,7 +348,7 @@ class EpistemicModel:
                     value2 = condition.target_value
                 else:
                     value2 = ps[-1][variable2_name]
-                return evaluation(self.logger,operator,value1,value2)
+                return self._evaluate_belief(condition, value1, value2)
             else:
                 return self.eval_eq(rest_eq_str,condition, ps_key_str,ps,new_nesting_base, input_ps)
         else:
@@ -443,7 +379,76 @@ class EpistemicModel:
         return new_state
 
 
+class EpistemicModel(_EpistemicQueries):
+    """Original prefix-based evaluator used by the planner and legacy experiments."""
 
+    def _project(self, agent_index, states, observations):
+        return [self.generate_p(observations[:end], states[:end])
+                for end in range(1, len(observations) + 1)]
+
+    def generate_p(self,partial_os,partial_ps):
+        new_state = partial_os[-1].copy()
+        for key,value in new_state.items():
+            if value == special_value.UNSEEN:
+                # new_state[key] = self.(agent_id,key,partial_os,partial_ps)
+
+                ts = self.identify_last_seen_timestamp(key,partial_os)
+                new_state[key] = self.retrieval_function(partial_ps,ts,key)
+                if key == 'dir b':
+
+                    self.logger.debug("partial_os: %s",partial_os)
+                    self.logger.debug("partial_ps: %s",partial_ps)
+                    self.logger.debug("ts: %s",ts)
+                    # self.logger.debug("new_state: %s",new_state)
+                    self.logger.debug("key: %s",key)
+                    self.logger.debug("value: %s",new_state[key])
+                    # self.logger.debug(partial_ps)
+                    # self.logger.debug(ts)
+                    # self.logger.debug(new_state[key])
+        return new_state
+
+    def retrieval_function(self,partial_ps, ts, variable_name):
+        temp_ts = ts
+        if temp_ts < 0:
+            return special_value.HAVENT_SEEN
+        while temp_ts >= 0:
+            if variable_name in partial_ps[temp_ts].keys():
+                if partial_ps[temp_ts][variable_name] == special_value.HAVENT_SEEN:
+                    temp_ts += -1
+                elif partial_ps[temp_ts][variable_name] == special_value.UNSEEN:
+                    raise ValueError("variable is not seen by the agent, should not happen",variable_name,partial_ps,temp_ts)
+                else:
+                    return partial_ps[temp_ts][variable_name]
+            else:
+                raise ValueError("variable is not in the observation list",variable_name,partial_ps,ts)
+
+        temp_ts = ts + 1
+        while temp_ts < len(partial_ps):
+            if variable_name in partial_ps[temp_ts].keys():
+                if partial_ps[temp_ts][variable_name] == special_value.HAVENT_SEEN:
+                    temp_ts += 1
+                elif partial_ps[temp_ts][variable_name] == special_value.UNSEEN:
+                    raise ValueError("variable is not seen by the agent, should not happen",variable_name,partial_ps,temp_ts)
+                else:
+                    return partial_ps[temp_ts][variable_name]
+            else:
+                raise ValueError("variable is not in the observation list",variable_name,partial_ps,ts)
+        return special_value.HAVENT_SEEN
+
+
+
+
+
+    def identify_last_seen_timestamp(self,variable_name,partial_os):
+        length = len(partial_os)
+        for i in range(length):
+            ts = length-i-1
+            if variable_name in partial_os[ts].keys():
+                if not partial_os[ts][variable_name] == special_value.UNSEEN:
+                    return ts
+            else:
+                raise ValueError("variable is not in the observation list",variable_name,ts)
+        return -1
 
     # def epistemicGoalsHandler(self,epistemic_goals_dict, prefix, path, p_path):
 

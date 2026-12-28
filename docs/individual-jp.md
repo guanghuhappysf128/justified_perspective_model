@@ -98,3 +98,32 @@ Equal final states and equal final perspective values alone do not justify
 merging search nodes. For example, B may have peeked and returned while A
 did not know a coin's value. A's first peek later distinguishes that history
 from one in which B never peeked. Search pruning is a separate question.
+
+## Using the Python evaluator
+
+With `jp/` on the Python import path, use the same arguments as the existing
+model and supply a domain observation function.
+
+```python
+from individual_belief import IndividualBeliefModel
+
+model = IndividualBeliefModel([], entities, functions, schemas, types, external, nesting)
+a = model.perspective("a", states)
+b_under_a = model.perspective("b", a)
+```
+
+The model also accepts the existing `@jp` and `@ep` query interfaces. Give
+each new history a fresh cache. A domain's `checkVisibility` must accept
+partial states for candidate checks. A custom `get1o` must also work on
+partial states and return literal observations. Ordinary comparisons involving
+an unknown return ternary unknown, including inequality. The PDDL literal
+`jp.none` explicitly tests for missing information.
+
+For a relay such as Grapevine's `sharing_others_secret`, the provisional
+successor contains an unassigned message. If an effect reads a pending JP
+assignment, the evaluator reads the effects together on the pre-action
+history. The completed announcement then enters the history normally.
+
+The search runner still selects `EpistemicModel`, the original prefix-based
+implementation. To replay a fixed plan with the revised evaluator, pass the
+new model as the `epistemic_model` argument of `Problem`.
