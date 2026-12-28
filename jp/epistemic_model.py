@@ -10,6 +10,7 @@ LOGGER_NAME = "epistemic_model"
 LOGGER_LEVEL = logging.INFO
 LOGGER_LEVEL = logging.DEBUG
 from util import setup_logger
+from retrospective_key import prefix_history_key
 # from util import ActionList2DictKey,GLOBAL_PERSPECTIVE_INDEX, ROOT_NODE_ACTION
 # from util import raiseNotDefined,eval_var_from_str,Queue
 # PRE_INIT_PDICT_KEY = ActionList2DictKey([])
@@ -381,6 +382,8 @@ class _EpistemicQueries:
 
 class EpistemicModel(_EpistemicQueries):
     """Original prefix-based evaluator used by the planner and legacy experiments."""
+
+    duplicate_history_key = staticmethod(prefix_history_key)
 
     def _project(self, agent_index, states, observations):
         return [self.generate_p(observations[:end], states[:end])

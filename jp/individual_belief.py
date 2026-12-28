@@ -4,6 +4,7 @@ See docs/individual-jp.md. The planner continues to select EpistemicModel.
 """
 
 from epistemic_model import _EpistemicQueries
+from retrospective_key import public_sighting_key, retrospective_history_key
 from util import (
     NONE_VALUE, ConditionOperatorType, Ternary, bool2Ternary_dict, special_value,
 )
@@ -78,6 +79,14 @@ class IndividualBeliefModel(_EpistemicQueries):
     """Opt-in Python evaluator for individual beliefs at arbitrary nesting depth."""
 
     retrieval_function = staticmethod(retrieve)
+
+    def duplicate_history_key(self, perspectives):
+        """Only use sighting bits when the domain guarantees public visibility cues."""
+        if (self.nesting_base is None
+                and getattr(self.external, "public_visibility_cues", False)
+                and not hasattr(self.external, "get1o")):
+            return public_sighting_key(perspectives)
+        return retrospective_history_key(perspectives)
 
     def __init__(self, handlers, entities, functions, function_schemas, types,
                  external, nesting_base=None):

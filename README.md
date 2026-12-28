@@ -37,8 +37,12 @@ python runner.py -d examples/coin/domain.pddl -p examples/coin/problem01.pddl -e
 
 The opt-in Python [individual belief model](docs/individual-jp.md) computes a
 perspective over an entire history, including nested individual beliefs.
-The search runner still uses the original evaluator. Run the property tests
-and replay the communication benchmarks from the repository root.
+The search runner still uses the original evaluator. In the revised model,
+Coin and Thief use sighting bits for duplicate detection. See the
+[benchmark assumptions](docs/individual-jp.md#current-benchmark-scope)
+before enabling this shortcut in another domain.
+
+Run the property tests and replay the communication benchmarks from the repository root.
 
 ```bash
 python -m unittest discover -s tests

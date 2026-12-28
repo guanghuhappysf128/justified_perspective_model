@@ -56,6 +56,7 @@ class Search:
             self.remaining_goal = remaining_goal_num
             self.path = path
             self.g = g
+            self.duplicate_history = None
 
     def _h(self,node,problem,p_path):
         h,es = self.heuristic(node,problem,p_path)
@@ -96,7 +97,10 @@ class Search:
     def _state_key(node):
         latest = {key: history[-1] for key, history in node.perspective_dict.items()}
         latest[GLOBAL_PERSPECTIVE_INDEX] = node.state
-        return make_hashable(latest)
+        present = make_hashable(latest)
+        if not getattr(node, "duplicate_history", None):
+            return present
+        return present, node.duplicate_history
 
     def _duplication_check(self, node):
         key = self._state_key(node)
@@ -134,6 +138,7 @@ class Search:
         # Use the same perspective keys for duplicate detection at every price.
         check_duplicates = self.check_duplicates or any(a.cost == 0 for a in problem.action_schemas.values())
         cycle_queries = problem.action_perspective_queries() if check_duplicates else {}
+        history_key = getattr(problem.epistemic_model, "duplicate_history_key", None)
         # intitalise unknown goal name
         for key,item in problem.goals.items():
             goal_condition: Condition = item
@@ -228,6 +233,10 @@ class Search:
             if cycle_queries:
                 problem.complete_action_perspectives(cycle_queries, path, sgp_p_dict)
             current_node.perspective_dict = sgp_p_dict
+            # Compute once, after adding views read by currently disabled actions.
+            # Tree BFS also uses this key for every outgoing zero-cost edge.
+            if check_duplicates and history_key is not None:
+                current_node.duplicate_history = history_key(sgp_p_dict)
             
             all_legal_action_name = list(all_legal_actions.keys())
             all_legal_action_name.sort()

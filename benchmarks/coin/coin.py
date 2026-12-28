@@ -21,6 +21,8 @@ dir_dict = {
 #####
 
 class ExternalFunction:
+    # The public peeking flags alone determine access to the coin.
+    public_visibility_cues = True
     logger = None
     
     def __init__(self, handlers):

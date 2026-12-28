@@ -13,6 +13,8 @@ common_constants = {
 }
 
 class ExternalFunction:
+    # Posture is public. The other visibility conditions use agent identity.
+    public_visibility_cues = True
     logger = None
     
     def __init__(self, handlers):

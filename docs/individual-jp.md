@@ -97,7 +97,125 @@ equivalence or soundness claim for that comparison.
 Equal final states and equal final perspective values alone do not justify
 merging search nodes. For example, B may have peeked and returned while A
 did not know a coin's value. A's first peek later distinguishes that history
-from one in which B never peeked. Search pruning is a separate question.
+from one in which B never peeked.
+
+## Duplicate detection
+
+Search compares the current world, the latest cells of all relevant
+perspectives, and the evaluator's `duplicate_history_key`. The query cache
+includes goals, preconditions and effects, even for actions currently
+disabled. The key is local to a run. The same cost and reopening rules apply
+as before. The extra information belongs to search and leaves the logical
+value of a blind sighting at $\bot$.
+
+### Current benchmark scope
+
+For **Coin and Thief**, the revised evaluator uses one sighting bit for each
+unknown variable in each nested belief. During a blind peek, $O_B(f_A)(v)$
+already has value `HAVENT_SEEN` (observed unknown). Once B returns, the
+current observation becomes `UNSEEN` (absent). Search retains the bit until
+the value is resolved. No additional logical value or PDDL effect is needed.
+
+The domain's Python observation class may declare `public_visibility_cues = True`
+only when every visibility decision depends solely on agent identity, fixed
+parameters and facts that **all agents always observe**. This is a sufficient
+condition supplied by the domain author. The planner does not verify it.
+Whether an agent controls a variable does not establish this condition.
+
+| Domain | Visibility cues | Revised duplicate check |
+| --- | --- | --- |
+| Coin | Public peeking flags | Sighting bits |
+| Thief | Public posture and agent identity | Sighting bits |
+| Corridor and New Corridor | The source location affects its own visibility | Observation history |
+| Grapevine | Private room channels determine message visibility | Observation history |
+
+With public cues, later information cannot change who looked or rule out
+a previously unseen value. On a global history, a variable in an individual
+belief row is therefore either concrete throughout or unknown throughout.
+This holds recursively for pure belief chains. When the first missing
+observation is finally supplied, hindsight fills that earlier gap with one
+value. The bit tells us whether the next agent had a sighting in that gap.
+The latest concrete values already record the other memories.
+
+Leave the declaration unset for value-triggered alarms, private cues or
+uncertain cases. They retain the existing observation-order summary below.
+The same fallback applies to custom `get1o`, restricted nesting and
+beliefs applied to knowledge or seeing. Extending the bit method to these
+cases is deferred. Neither strategy changes the observation function or
+the evaluation of a fixed history.
+
+### Original prefix evaluator
+
+In Coin, $O_B(f_A)$ distinguishes
+`UNSEEN` from an observed $\bot$ while B peeks. After B returns,
+both paths have `UNSEEN` in the current observation and $\bot$ in
+$f_B(f_A)$. The key records whether B has had a sighting in A's perspective.
+It also retains the latest available parent value if the current parent
+value is unknown. These are the facts the original retrieval can need
+later. A concrete memory persists until a new sighting. A blind sighting
+can draw on the preceding parent value, or the first later value if there
+was none. Without a sighting, neither source supplies a belief.
+
+### Why value-triggered alarms are outside the shortcut
+
+A sighting bit alone fails when hindsight can stop
+between two possible peeks. Suppose an alarm reveals 4 to A only when
+armed. It is armed and silent at time 2. B peeks once, either at 1 or 3.
+At time 4 both agents have returned and A still has no value. A peeks at 5.
+
+| Time | 0 | 1 | 2 | 3 | 4 | 5 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Actual value | 4 | 4 | 2 | 4 | 4 | 4 |
+| A's row at 5 | ⊥ | ⊥ | ⊥ | 4 | 4 | 4 |
+| B under A, peek at 1 | ⊥ | ⊥ | ⊥ | ⊥ | ⊥ | ⊥ |
+| B under A, peek at 3 | 4 | 4 | 4 | 4 | 4 | 4 |
+
+The silent alarm blocks A's hindsight at time 2. In the last row B has no
+alarm, so B's first sighting fills the earlier cells too. The two histories
+must remain distinct at time 4.
+
+### Why the observation order suffices
+
+Treat each distinct observation state as one symbol. Let $L(w)$ list the
+distinct symbols of a sequence $w$ in order of most recent occurrence, and
+let $R(w)$ list them in order of first occurrence. For a position $t$, let
+
+$$
+T(w)_t = (L(w_{0:t}), R(w_{t:n})),
+$$
+
+where both intervals include $t$. The latest projection needs only $L(w)$.
+For each variable, the first sighting in that list gives its memory and the
+preceding symbols give exactly the intervening tests. At an earlier cell,
+the second list similarly supplies the next sighting and the tests for
+hindsight. A current sighting takes priority. Thus the whole projection is
+a pointwise function of $T(w)$, including blind sightings.
+
+For $d$ remaining beliefs, retain the last-occurrence lists of $w,T(w),\ldots,
+T^{d-1}(w)$. The implementation encodes symbols by their ranks in the
+preceding list. Equal lists give the same latest answer after any common
+continuation, by induction on $d$.
+
+* For one level, appending observations updates $L$ by moving each new
+  symbol to the front.
+* On extension, old positions in $T(w)$ keep their left list. Their right
+  list appends only previously absent symbols in the order of the extension.
+  This relabels equal old symbols identically. New positions have identical
+  lists because the two old $L(w)$ lists agree. A pointwise relabelling,
+  even one merging symbols, preserves equality of the summaries by removing
+  repeats in each ordered list. Apply induction to the next projection.
+
+Consecutive equal symbols may be collapsed because their two lists coincide.
+When every symbol is distinct, the last-occurrence list already recovers
+the sequence. A fully concrete final projection has no earlier cells open
+to hindsight, so the algorithm can continue from the next belief level.
+Pointwise observations between beliefs add no extra level.
+
+This is a sufficient test, so it may keep some equivalent histories apart.
+For finite state domains and fixed nesting depth there are finitely many
+lists at each level. Building them can still cost quadratic time and space
+per level in the number of observation changes. The argument assumes the
+domain observes states and has no separate history-dependent action sensor.
 
 ## Using the Python evaluator
 
@@ -125,7 +243,7 @@ assignment, the evaluator reads the effects together on the pre-action
 history. The completed announcement then enters the history normally.
 
 The search runner still selects `EpistemicModel`, the original prefix-based
-implementation. To replay a fixed plan with the revised evaluator, pass the
+implementation. To search or replay with the revised evaluator, pass the
 new model as the `epistemic_model` argument of `Problem`.
 
 ## Verification
