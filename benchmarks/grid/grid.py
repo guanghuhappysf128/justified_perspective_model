@@ -62,7 +62,7 @@ class ExternalFunction:
             survivor_loc = state['survivor_loc' + VARIABLE_FILLER + target_list[0]]
             if agent_loc == survivor_loc:
                 return True
-            if state['shared' + VARIABLE_FILLER + target_list[0]] == 1:
+            if state.get('shared' + VARIABLE_FILLER + target_list[0]) == 1:
                 if state['receivable' + VARIABLE_FILLER + agent_index] == 1:
                     return True
                 else:

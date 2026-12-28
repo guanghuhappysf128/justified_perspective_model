@@ -16,7 +16,7 @@ class ExternalFunction:
         self.logger = setup_logger(LOGGER_NAME, handlers, logger_level=LOGGER_LEVEL)
 
     def _event_actor(self, state):
-        event = state["event"]
+        event = state.get("event")
         if not isinstance(event, str) or event == "none":
             return None
         return event.split("_", 1)[1]
@@ -41,7 +41,7 @@ class ExternalFunction:
         function = functions[var_name]
         schema_name = function.function_schema_name
         targets = function.entity_index_list
-        event = state["event"]
+        event = state.get("event")
         event_actor = self._event_actor(state)
         event_is_named = isinstance(event, str)
 
@@ -55,22 +55,22 @@ class ExternalFunction:
             if not event_is_named or event == "none":
                 return False
             if event.startswith("peek_") or event.startswith("shout_"):
-                return agent_index == event_actor or state[f"looking {agent_index}"] == "t"
+                return agent_index == event_actor or state.get(f"looking {agent_index}") == "t"
             return False
 
         if schema_name == "tails":
             if (
                 event_is_named
                 and event == f"peek_{agent_index}"
-                and state[f"peeked {agent_index}"] == "t"
+                and state.get(f"peeked {agent_index}") == "t"
             ):
                 return True
             if (
                 event_is_named
                 and event.startswith("shout_")
                 and event_actor is not None
-                and state[f"peeked {event_actor}"] == "t"
-                and state[f"looking {agent_index}"] == "t"
+                and state.get(f"peeked {event_actor}") == "t"
+                and state.get(f"looking {agent_index}") == "t"
             ):
                 return True
             return False
@@ -81,9 +81,9 @@ class ExternalFunction:
             target = targets[0]
             if agent_index == target:
                 return True
-            if event_is_named and event == f"peek_{target}" and state[f"looking {agent_index}"] == "t":
+            if event_is_named and event == f"peek_{target}" and state.get(f"looking {agent_index}") == "t":
                 return True
-            if event_is_named and event == f"shout_{target}" and state[f"looking {agent_index}"] == "t":
+            if event_is_named and event == f"shout_{target}" and state.get(f"looking {agent_index}") == "t":
                 return True
             return False
 

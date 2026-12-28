@@ -3,6 +3,7 @@ import typing
 from util import Function,FunctionSchema,Entity,EntityType,setup_logger,Type
 from datetime import datetime
 
+VARIABLE_FILLER = " "
 LOGGER_NAME = "grid"
 LOGGER_LEVEL = logging.INFO
 # LOGGER_LEVEL = logging.DEBUG
@@ -56,7 +57,7 @@ class ExternalFunction:
             # this is does not matter, to improve search speed we allow agent sees searched
             return True
         elif 'survivor_loc'  == function_schemas_name:
-            if state['shared' + VARIABLE_FILLER + target_list[0]] == 1:
+            if state.get('shared' + VARIABLE_FILLER + target_list[0]) == 1:
                 if state['receivable' + VARIABLE_FILLER + agent_index] == 1:
                     return True
                 else:
