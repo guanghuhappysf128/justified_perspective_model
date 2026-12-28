@@ -1,4 +1,4 @@
-# Individual justified perspectives in Python
+# Individual justified perspectives
 
 This specification fixes the individual belief variant of Definitions 1–3 of
 *The JP model in full*. It uses ordinary composition at every depth. There is
@@ -249,6 +249,18 @@ their observation function and therefore need this exception. Explicit
 `--jp-model revised` rejects them. Use `--jp-model legacy` to reproduce
 prefix evaluation. The resolved model appears in the result as `jp_model`.
 Library callers can pass either model as the `epistemic_model` of `Problem`.
+
+## C++ implementation
+
+`cpp/src/evaluator.cpp` constructs the same observation and perspective rows
+as the revised Python evaluator. The two negative IDs in `jpm/task.hpp`
+encode absence and observed unknown separately. The planner uses
+`cpp/src/retrospective_key.cpp` to add the necessary history to the current
+state key, including queries in grounded action preconditions and effects.
+The native shortcut is restricted to the registered Coin and Thief visibility
+models, pure belief chains and unmasked nesting. Every other literal model
+uses the general profile. Custom observers that compute new values such as
+Gossip use native legacy evaluation in automatic mode.
 
 ## Verification
 

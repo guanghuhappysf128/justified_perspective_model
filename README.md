@@ -8,7 +8,7 @@
    source .venv/bin/activate  # On Windows use: .venv\Scripts\activate
    ```
 
-2. **Install the project dependencies** (`numpy` and `pytz`):
+2. **Install the project dependencies** (`numpy`, `psutil` and `pytz`):
    ```bash
    pip install -e .
    ```
@@ -39,8 +39,7 @@ Search and replay use `--jp-model auto` by default. This selects revised JP
 except for Gossip, whose observations transform values. Use `--jp-model legacy`
 for the original evaluator or `--jp-model revised` to require literal observations.
 Use `--plan_actions 'peek b,return b,peek a'` to replay a comma-separated plan.
-In the revised model,
-Coin and Thief use sighting bits for duplicate detection. See the
+In the revised model, Coin and Thief use sighting bits for duplicate detection. See the
 [benchmark assumptions](docs/individual-jp.md#current-benchmark-scope)
 before enabling this shortcut in another domain.
 
@@ -51,7 +50,34 @@ python -m unittest discover -s tests
 python tools/check_communication_privacy.py --individual-jp
 ```
 
-## Action costs in Python JPM
+## C++ individual planner
+
+Build from the repository root with CMake and a C++20 compiler. The native
+solver reads F-PDDL and the adjacent `visibility.json` for each domain.
+All packaged individual observers are compiled into the solver. Python is
+optional for the build. CTest uses it for the CLI integration test if available.
+
+```sh
+cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=Release
+cmake --build cpp/build --parallel
+ctest --test-dir cpp/build --output-on-failure
+cpp/build/jpm_cpp_solver -d benchmarks/coin/domain.pddl -p benchmarks/coin/problem_01.pddl -s bfsdc
+cpp/build/jpm_cpp_solver -d benchmarks/coin/domain.pddl -p benchmarks/coin/problem_01.pddl --replay 'peek a'
+```
+
+Both runners accept `--jp-model auto|revised|legacy` and report the selected
+model. The C++ default search is `bfsdc`. Use `--help` for compiled algorithms,
+`--timeout` for seconds, and `--memory-mib` for a Linux address-space limit.
+Put `--replay` last, followed by one quoted argument for each action.
+The native legacy option preserves the earlier C++ retrieval and consistency
+rules. Python legacy preserves the original Python prefix evaluator. Use
+revised JP for comparisons across implementations on literal observations.
+
+See [individual validation](docs/individual-validation.md) for the benchmark
+commands, resource limits and cross-replay results. Group operators are outside
+this implementation.
+
+## Action costs
 
 In JPM's F-PDDL dialect, each action has an optional `:cost` field. Its value
 is a non-negative integer and defaults to 1. All groundings inherit the same cost.

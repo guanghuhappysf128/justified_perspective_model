@@ -4,6 +4,7 @@ import json
 import logging
 import multiprocessing
 import resource
+import subprocess
 import sys
 import time
 import traceback
@@ -38,6 +39,37 @@ def load_problem(path, requested):
     return mode, problem
 
 
+def run_native(job):
+    path, requested, seconds, gib, solver = job
+    row = dict(path=str(path), requested=requested, seconds=seconds, gib=gib)
+    command = [str(solver), "-s", "bfsdc", "-d", ROOT / path.parent / "domain.pddl",
+               "-p", ROOT / path, "--jp-model", requested, "--timeout", str(seconds),
+               "--memory-mib", str(gib * 1024)]
+    try:
+        proc = subprocess.run(["/usr/bin/time", "-f", "%M", *command],
+                              capture_output=True, text=True, timeout=seconds + 30)
+        result = json.loads(proc.stdout)
+        if result["running"] == "ERROR":
+            raise RuntimeError(result["reason"])
+        row.update(status=result["running"], model=result.get("jp_model"),
+                   elapsed=result.get("search_time"), expanded=result.get("expanded"),
+                   rss_kib=int(proc.stderr.splitlines()[-1]), plan=result["plan"])
+        if result["running"] == "SUCC":
+            replay = json.loads(subprocess.check_output(
+                [*command, "--replay", *result["plan"]], timeout=seconds + 30))
+            row.update(length=result["path_length"], cost=result["plan_cost"],
+                       validated=replay["valid"] and replay["plan_cost"] == result["plan_cost"])
+            if requested == "auto":
+                logging.disable(logging.CRITICAL)
+                mode, problem = load_problem(path, requested)
+                python = bfsdc([], "bfsdc").validating(result["plan"], problem, seconds, gib)
+                row["python_validated"] = (mode == row["model"] and python["solvable"]
+                                           and python["plan_cost"] == row["cost"])
+    except Exception:
+        row.update(status="ERROR", error=traceback.format_exc())
+    return row
+
+
 def run(job):
     path, requested, seconds, gib = job
     logging.disable(logging.CRITICAL)
@@ -64,14 +96,18 @@ def main():
     parser.add_argument("--seconds", type=int, default=10)
     parser.add_argument("--gib", type=int, default=1)
     parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--native", type=Path, help="C++ solver to compare (requires GNU time)")
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     jobs = [(p, mode, args.seconds, args.gib) for p in problems() for mode in ("legacy", "auto")]
+    if args.native:
+        jobs = [(*job, args.native.resolve()) for job in jobs]
     failed = False
     with args.output.open("w") as out, multiprocessing.Pool(args.workers, maxtasksperchild=1) as pool:
-        for row in pool.imap_unordered(run, jobs):
+        for row in pool.imap_unordered(run_native if args.native else run, jobs):
             print(json.dumps(row), file=out, flush=True)
-            if row["status"] == "ERROR" or row.get("validated") is False:
+            if (row["status"] == "ERROR" or row.get("validated") is False
+                    or row.get("python_validated") is False):
                 print(row["path"], row["requested"], row.get("error", "invalid plan"), file=sys.stderr)
                 failed = True
     return int(failed)
