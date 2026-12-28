@@ -1,6 +1,6 @@
 """Individual JP with direct retrieval, consistency and retrospective belief.
 
-See docs/individual-jp.md. The planner continues to select EpistemicModel.
+See docs/individual-jp.md. This is the default for literal observations.
 """
 
 from epistemic_model import _EpistemicQueries
@@ -76,7 +76,7 @@ def project(history, observations, visible):
 
 
 class IndividualBeliefModel(_EpistemicQueries):
-    """Opt-in Python evaluator for individual beliefs at arbitrary nesting depth."""
+    """Python evaluator for individual beliefs at arbitrary nesting depth."""
 
     retrieval_function = staticmethod(retrieve)
 

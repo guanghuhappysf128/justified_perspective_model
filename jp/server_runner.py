@@ -64,7 +64,7 @@ def loadParameter():
     parser.add_option('-t', '--time_out', dest="time_out", help='timeout, default 300s', type='int', default=300)
     parser.add_option('-m', '--memory_out', dest="memory_out", help='memoryout, default 8GB', type='int', default=8)
     parser.add_option('-o','--output_path', dest="output_path", help='output directory for the running results (default: output/)',default='output')
-    parser.add_option('-s', '--search_path', dest="search_path", help='the path of the search algorithm', default='')
+    parser.add_option('-s', '--search_path', dest="search_path", help='the path of the search algorithm', default='bfs')
     parser.add_option('-d','--domain_path', dest="domain_path", help='the path to the domain file, which also should include files to generate problem.pddl',default='')
     parser.add_option('--goal_index', dest="goal_index", help='the index to the goal, should be a large int',type='int')
     parser.add_option('--goal_size', dest="goal_size", help='the size of the goal, should be a int',type='int')
@@ -72,6 +72,7 @@ def loadParameter():
     parser.add_option('-i','--init_name', dest="init_name", help='the name of the init set, should be a string (dictionary key in a*_init.json)')
     parser.add_option('-a', '--agent', dest="num_of_agent", help='the number of agent used to find correct json files', type='int')
 
+    instance_runner.add_model_option(parser)
     options, otherjunk = parser.parse_args(sys.argv[1:] )
     assert len(otherjunk) == 0, "Unrecognized options: " + str(otherjunk)
 
@@ -152,19 +153,9 @@ if __name__ == '__main__':
         exit()
     
     # loading search algorithm
-    search_name = os.path.basename(search_path).replace('.py','')
+    search_name, search_module = instance_runner.load_search(search_path)
 
-    try:
-        search_module = importlib.import_module(search_path.replace(os.sep,'.').replace('.py',''))
-        logger.info(f"finish loading search algorithm:")
-    except (NameError, ImportError, IOError):
-        traceback.print_exc()
-        exit()
-    except:
-        traceback.print_exc()
-        exit()
-
-    external_path = os.path.join(domain_dir,domain_name+".py")
+    external_path = instance_runner.observation_path(domain_dir)
         
     instance_name = f"{search_name}_{domain_name}_{problem_name}"
     logger.info(f"solving {instance_name}")
@@ -175,7 +166,7 @@ if __name__ == '__main__':
                     domain_path=domain_path,
                     external_function= external_path,
                     search_module= search_module,
-                    search_name=search_name
+                    search_name=search_name, jp_model=options.jp_model
                     )
     result_json_path = ins.solve(output_path = output_path,time_out=time_out, memory_out = memory_out)
     end_time = datetime.datetime.now().astimezone(TIMEZONE)

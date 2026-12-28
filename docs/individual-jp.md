@@ -242,9 +242,13 @@ successor contains an unassigned message. If an effect reads a pending JP
 assignment, the evaluator reads the effects together on the pre-action
 history. The completed announcement then enters the history normally.
 
-The search runner still selects `EpistemicModel`, the original prefix-based
-implementation. To search or replay with the revised evaluator, pass the
-new model as the `epistemic_model` argument of `Problem`.
+The Python runners select `IndividualBeliefModel` by default for both search
+and replay. With `--jp-model auto`, domains declaring `requires_legacy_jp`
+use `EpistemicModel` instead. Both Gossip variants truncate histories in
+their observation function and therefore need this exception. Explicit
+`--jp-model revised` rejects them. Use `--jp-model legacy` to reproduce
+prefix evaluation. The resolved model appears in the result as `jp_model`.
+Library callers can pass either model as the `epistemic_model` of `Problem`.
 
 ## Verification
 

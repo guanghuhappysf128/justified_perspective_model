@@ -5,8 +5,8 @@ import json
 import os
 
 import sys
-import traceback
 from optparse import OptionParser
+from pathlib import Path
 import pytz
 import time
 import gc
@@ -16,6 +16,7 @@ import logging
 # import pddl_model as pddl_model
 from pddl_model import Problem
 from epistemic_model import EpistemicModel
+from individual_belief import IndividualBeliefModel
 
 from pddl_parser import PDDLParser
 # from latex_converter import epgoal2latex
@@ -41,6 +42,40 @@ def load_module_from_path(path):
     return module
 
 
+def add_model_option(parser):
+    parser.add_option("--jp-model", type="choice", choices=("auto", "revised", "legacy"),
+                      default="auto", help="auto (revised except legacy-only observations), revised or legacy")
+
+
+def select_model(name, external):
+    """Resolve the same model for search and replay, including legacy-only domains."""
+    legacy_only = getattr(external, "requires_legacy_jp", False)
+    if name == "auto":
+        name = "legacy" if legacy_only else "revised"
+    if name == "revised" and legacy_only:
+        raise ValueError("This domain transforms observed values. Use --jp-model legacy.")
+    return name, {"legacy": EpistemicModel, "revised": IndividualBeliefModel}[name]
+
+
+def observation_path(folder):
+    """Locate the observation module, including domains with a historical filename."""
+    folder = Path(folder)
+    module = folder / (folder.name + ".py")
+    if not module.is_file():
+        candidates = list(folder.glob("*.py"))
+        if len(candidates) != 1:
+            raise ValueError(f"Specify an observation module for {folder} with -e")
+        module = candidates[0]
+    return module
+
+
+def load_search(search_path):
+    if os.path.isfile(search_path):
+        return os.path.splitext(os.path.basename(search_path))[0], load_module_from_path(search_path)
+    module = search_path.removesuffix(".py").replace("/", ".").replace("\\", ".")
+    if "." not in module:
+        module = "search_algorithms." + module
+    return module.split(".")[-1], importlib.import_module(module)
 
 
 class Instance:
@@ -50,7 +85,8 @@ class Instance:
     external_function = None
     search = None
     
-    def __init__(self,instance_name="",problem_path="",domain_path="",external_function= "",search_module= None,search_name = "", debug=False):
+    def __init__(self,instance_name="",problem_path="",domain_path="",external_function= "",search_module= None,search_name = "", debug=False, jp_model="auto"):
+        self.jp_model = jp_model
         self.problem_path = ""
         self.domain_path = ""
         self.instance_name = ""
@@ -90,33 +126,16 @@ class Instance:
 
         
         # loading external function
-        if type(self.external_function) ==str:
-            logger.info(f"loading external function: {self.external_function}")
-            # external_path = self.external_function
-            # print(external_path)
-            # external_path = external_path.replace('.py','').replace('\\','.').replace('/','.').replace('..','')
-            # try:
-            #     external_module = importlib.import_module(external_path)
-            #     self.external_function = external_module.ExternalFunction(logger_handlers)
-            external_path = os.path.abspath(self.external_function)
-            try:
-                external_module = load_module_from_path(external_path)
-                self.external_function = external_module.ExternalFunction(logger_handlers)
-                logger.info(f"finish loading external function")
-
-            except (NameError, ImportError, IOError):
-                traceback.print_exc()
-                exit()
-            except:
-                traceback.print_exc()
-                exit()
-        else:
+        if isinstance(self.external_function, (str, os.PathLike)):
+            external_module = load_module_from_path(self.external_function)
+            self.external_function = external_module.ExternalFunction(logger_handlers)
+        elif hasattr(self.external_function, "logger") and self.external_function.logger:
             self.external_function.logger.handlers = logger.handlers
-            logger.info(f"External function exists")
-            
 
         logger.info(f'Initialize epistemic handler')
-        epistemic_model = EpistemicModel(logger_handlers,entities,functions,function_schemas,types,self.external_function,nesting_base)
+        mode, model_class = select_model(self.jp_model, self.external_function)
+        logger.info("Individual JP model: %s", mode)
+        epistemic_model = model_class(logger_handlers,entities,functions,function_schemas,types,self.external_function,nesting_base)
             
         logger.info(f'Initialize problem')
         problem = Problem(entities,types,function_schemas,action_schemas,rules,functions,initial_state,goals,epistemic_model,self.external_function,handlers=logger_handlers)
@@ -128,6 +147,7 @@ class Instance:
         search_class_ref = getattr(self.search_module, self.search_name)
         search_algorithm = search_class_ref(logger_handlers, self.search_name)
         result = search_algorithm.validating(plan, problem, time_out, memory_out, save_belief, schemas)
+        result["jp_model"] = mode
         print(result)
         return result
 
@@ -171,28 +191,16 @@ class Instance:
         
         
         # loading external function
-        if type(self.external_function) ==str:
-            logger.info(f"loading external function: {self.external_function}")
-            external_path = self.external_function
-            external_path = external_path.replace('.py','').replace('\\','.').replace('/','.').replace('..','')
-            try:
-                external_module = importlib.import_module(external_path)
-                self.external_function = external_module.ExternalFunction(logger_handlers)
-                
-                logger.info(f"finish loading external function")
-            except (NameError, ImportError, IOError):
-                traceback.print_exc()
-                exit()
-            except:
-                traceback.print_exc()
-                exit()
-        else:
+        if isinstance(self.external_function, (str, os.PathLike)):
+            external_module = load_module_from_path(self.external_function)
+            self.external_function = external_module.ExternalFunction(logger_handlers)
+        elif hasattr(self.external_function, "logger") and self.external_function.logger:
             self.external_function.logger.handlers = logger.handlers
-            logger.info(f"External function exists")
-            
-            
+
         logger.info(f'Initialize epistemic handler')
-        epistemic_model = EpistemicModel(logger_handlers,entities,functions,function_schemas,types,self.external_function,nesting_base)
+        mode, model_class = select_model(self.jp_model, self.external_function)
+        logger.info("Individual JP model: %s", mode)
+        epistemic_model = model_class(logger_handlers,entities,functions,function_schemas,types,self.external_function,nesting_base)
             
         logger.info(f'Initialize problem')
         problem = Problem(entities,types,function_schemas,action_schemas,rules,functions,initial_state,goals,epistemic_model,self.external_function,handlers=logger_handlers)
@@ -218,6 +226,7 @@ class Instance:
         end_search_time = datetime.datetime.now().astimezone(TIMEZONE)
         
         result = temp_result.copy()
+        result["jp_model"] = mode
 
 
         init_time = start_search_time - start_time
@@ -262,10 +271,11 @@ def loadParameter():
     Processes the command line input for running the tournament
     """
     usageStr = """
-    USAGE:      python runner.py <options>
+    USAGE:      python jp/instance_runner.py <options>
 
     """
     parser = OptionParser(usageStr)
+    add_model_option(parser)
 
     parser.add_option('-d', '--domain', dest="domain_path", help='path to the domain file', default='')
     parser.add_option('-p', '--problem', dest="problem_path", help='path to the problem file', default='')
@@ -297,72 +307,29 @@ if __name__ == '__main__':
     problem_path = options.problem_path
     domain_path = options.domain_path
     # initialise with path, the function will load it later
-    external_function = options.external_path
-    search_path = options.search_path
-    output_path = ''
-    plan_action = options.plan_actions
-
-    
-    
-    # if '\\' in search:
-    #     domain_name = domain_path.split('\\')[2]
-    #     problem_name = problem_path.split('\\')[-1].replace('.pddl','')
-    #     search_name = search.split('\\')[-1].replace('.py','')
-    # elif '/' in search:
-    #     domain_name = domain_path.split('/')[2]
-    #     problem_name = problem_path.split('/')[-1].replace('.pddl','')
-    #     search_name = search.split('/')[-1].replace('.py','')        
-    # instance_name = f"{search_name}_{domain_name}_{problem_name}"
-
-
-    print("loading search algorithm: [%s]" % (search_path))
-
-    search_path = search_path
-    module_list = os.path.normpath(search_path).split(os.sep)
-    search_name = module_list[-1].replace(".py","")
-    problem_name = os.path.normpath(problem_path).split(os.sep)[-1].replace('.pddl','')
-    domain_name = os.path.normpath(domain_path).split(os.sep)[-2]
-    module_path = ".".join( module_list)
-    module_path = module_path.replace(".py","")
+    external_function = options.external_path or observation_path(Path(domain_path).resolve().parent)
+    search_name, search_module = load_search(options.search_path)
+    problem_name = os.path.splitext(os.path.basename(problem_path))[0]
+    domain_name = os.path.basename(os.path.dirname(os.path.abspath(domain_path)))
     instance_name = f"{search_name}_{domain_name}_{problem_name}"
+    output_path = options.output_path or f"output/{start_time.strftime(DATE_FORMAT)}"
+    os.makedirs(output_path, exist_ok=True)
+    ins = Instance(instance_name, problem_path, domain_path, external_function,
+                   search_module, search_name, jp_model=options.jp_model)
 
+    def run():
+        if options.plan_actions is not None:
+            return ins.validate(output_path, time_out, memory_out,
+                                log_debug=options.log_debug, plan_actions=options.plan_actions)
+        return ins.solve(output_path, time_out, memory_out, log_debug=options.log_debug)
 
-    try:
-        print("loading search module from: [%s]" % (module_path))
-        search_module = importlib.import_module(module_path)
-        # self.search = __import__(search_path)
-        # logger.info(f"finish loading search algorithm:")
-    except (NameError, ImportError, IOError):
-        traceback.print_exc()
-        exit()
-    except:
-        traceback.print_exc()
-        exit()
-
-    if search_module == None:
-        print("ERRORRRRRRRRRRRRRR")
-
-    if options.output_path == '':
-        output_path = f"output/{start_time.strftime(DATE_FORMAT)}"
-    if not os.path.isdir(output_path):
-        os.makedirs(output_path)
-        
     if options.time_debug:
         import cProfile
         import pstats, math
         import io
-        import pandas as pd
-        print("starting profiling")
         pr = cProfile.Profile()
         pr.enable()
-        ins = Instance(instance_name=instance_name,problem_path=problem_path,domain_path=domain_path,external_function= external_function,search_module= search_module, search_name = search_name)
-        #ins.solve(output_path = output_path,time_out=time_out, memory_out = memory_out)
-        if options.plan_actions is not None:
-            ins.validate(output_path = output_path,time_out=time_out, memory_out = memory_out, plan_actions=plan_action)
-        else:
-            ins.solve(output_path = output_path,time_out=time_out, memory_out = memory_out)
-        
-        
+        run()
         pr.disable()
         
         result = io.StringIO()
@@ -381,10 +348,4 @@ if __name__ == '__main__':
 
         
     else:
-        ins = Instance(instance_name=instance_name,problem_path=problem_path,domain_path=domain_path,external_function= external_function,search_module=search_module,search_name=search_name)
-        #ins.solve(output_path = output_path,time_out=time_out, memory_out = memory_out)
-        if options.plan_actions is not None:
-            ins.validate(output_path = output_path,time_out=time_out, memory_out = memory_out, plan_actions=plan_action)
-        else:
-            ins.solve(output_path = output_path,time_out=time_out, memory_out = memory_out)
-
+        run()

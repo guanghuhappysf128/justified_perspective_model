@@ -1,4 +1,4 @@
-# bpwp
+# Justified Perspective Model
 
 ## Installation
 
@@ -20,12 +20,10 @@
 
 ## Running an Example
 
-The project comes with several examples in the `examples/` folder. You can run any of them using the `runner.py` script from the project root.
-
 To run the **Coin** example, use the following command:
 
 ```bash
-python runner.py -d examples/coin/domain.pddl -p examples/coin/problem01.pddl -e examples/coin/coin.py
+python jp/instance_runner.py -d benchmarks/coin/domain.pddl -p benchmarks/coin/problem_01.pddl -e benchmarks/coin/coin.py -s bfsdc
 ```
 
 ### CLI Arguments:
@@ -35,9 +33,13 @@ python runner.py -d examples/coin/domain.pddl -p examples/coin/problem01.pddl -e
 
 ## Individual belief with hindsight
 
-The opt-in Python [individual belief model](docs/individual-jp.md) computes a
+The Python [individual belief model](docs/individual-jp.md) computes a
 perspective over an entire history, including nested individual beliefs.
-The search runner still uses the original evaluator. In the revised model,
+Search and replay use `--jp-model auto` by default. This selects revised JP
+except for Gossip, whose observations transform values. Use `--jp-model legacy`
+for the original evaluator or `--jp-model revised` to require literal observations.
+Use `--plan_actions 'peek b,return b,peek a'` to replay a comma-separated plan.
+In the revised model,
 Coin and Thief use sighting bits for duplicate detection. See the
 [benchmark assumptions](docs/individual-jp.md#current-benchmark-scope)
 before enabling this shortcut in another domain.

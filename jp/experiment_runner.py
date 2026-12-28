@@ -31,7 +31,7 @@ import pytz
 import logging
 from util import setup_logger_handlers,setup_logger
 # from latex_converter import LatexConverter
-from instance_runner import Instance
+from instance_runner import Instance, add_model_option, load_search, observation_path
 
 TIMEZONE = pytz.timezone('Australia/Melbourne')
 DATE_FORMAT = '%d-%m-%Y_%H-%M-%S'
@@ -74,6 +74,7 @@ def loadParameter():
     parser.add_option('--latex_output', dest="latex_output", action='store_true', help='automatically generater latex tables', default=False)
     # parser.add_option('-s','--savefiles', action='store_true', help='keep the student repos', default=False)
     # parser.add_option('--tag', help='the tag for submission', default='submission')
+    add_model_option(parser)
     options, otherjunk = parser.parse_args(sys.argv[1:] )
     assert len(otherjunk) == 0, "Unrecognized options: " + str(otherjunk)
 
@@ -100,26 +101,8 @@ if __name__ == '__main__':
     
     
     # loading search algorithm
-    search_path = options.search_path.replace('.py','')
-    module_list = os.path.normpath(search_path).split(os.sep)
-    search_name = module_list[-1]
-    module_path = ".".join(module_list)
-    print(search_name)
-        
+    search_name, search_module = load_search(options.search_path)
 
-        
-    try:
-        search_module = importlib.import_module(module_path, package=__package__)
-        logger.info(f"finish loading search algorithm:")
-    except (NameError, ImportError, IOError):
-        traceback.print_exc()
-        exit()
-    except:
-        traceback.print_exc()
-        exit()
-
-    
-    
     domain_name_list = []
     example_folder_path = ""
     try:
@@ -142,7 +125,7 @@ if __name__ == '__main__':
     for domain_name in domain_name_list:
         problem_folder = os.path.join(example_folder_path,domain_name)
         domain_path = os.path.join(problem_folder,"domain.pddl")
-        external_path = os.path.join(problem_folder,f"{domain_name}.py")
+        external_path = observation_path(problem_folder)
         
         
         # loading external function
@@ -160,7 +143,7 @@ if __name__ == '__main__':
                     domain_path=domain_path,
                     external_function= external_function,
                     search_module= search_module,
-                    search_name=search_name
+                    search_name=search_name, jp_model=options.jp_model
                     )
                 ins.solve(time_out=options.timeout,log_debug = options.console_debug, output_path = output_path,memory_out=options.memoryout)
                 end_time = datetime.datetime.now().astimezone(TIMEZONE)

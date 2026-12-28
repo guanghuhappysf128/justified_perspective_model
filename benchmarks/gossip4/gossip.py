@@ -21,6 +21,8 @@ dir_dict = {
 #####
 
 class ExternalFunction:
+    # The custom observation truncates call histories instead of projecting them.
+    requires_legacy_jp = True
     logger = None
     
     def __init__(self, handlers):
