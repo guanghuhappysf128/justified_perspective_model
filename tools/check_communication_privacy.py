@@ -1,5 +1,6 @@
 """Replay Grapevine and Corridor messages with JPM and compare complete observations."""
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -7,18 +8,19 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "jp"))
 
 from epistemic_model import EpistemicModel
+from individual_belief import IndividualBeliefModel
 from instance_runner import load_module_from_path
 from pddl_model import Problem
 from pddl_parser import PDDLParser
 from util import format_JPstr2PerspectiveKey, special_value
 
 
-def load_problem(problem_path: Path) -> Problem:
+def load_problem(problem_path: Path, model_class=EpistemicModel) -> Problem:
     folder = problem_path.parent
     external = load_module_from_path(folder / f"{folder.name}.py").ExternalFunction([])
     parsed = PDDLParser([]).run(folder / "domain.pddl", problem_path)
     _, _, entities, types, schemas, actions, rules, functions, initial, goals, nesting = parsed
-    jp = EpistemicModel([], entities, functions, schemas, types, external, nesting)
+    jp = model_class([], entities, functions, schemas, types, external, nesting)
     return Problem(entities, types, schemas, actions, rules, functions, initial, goals,
                    jp, external, handlers=[])
 
@@ -127,6 +129,10 @@ def check_corridor(problem):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--individual-jp", action="store_true",
+                        help="replay with retrospective individual belief")
+    model_class = IndividualBeliefModel if parser.parse_args().individual_jp else EpistemicModel
     for folder, check in (
         (ROOT / "benchmarks/grapevine", check_grapevine),
         (ROOT / "converted_from_epddl/grapevine", check_grapevine),
@@ -136,5 +142,5 @@ if __name__ == "__main__":
         problems = sorted(set(folder.glob("*.pddl")) - {folder / "domain.pddl"})
         assert problems, folder
         for problem_path in problems:
-            check(load_problem(problem_path))
+            check(load_problem(problem_path, model_class))
             print("PASS", problem_path.relative_to(ROOT))

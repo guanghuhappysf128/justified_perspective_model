@@ -33,6 +33,18 @@ python runner.py -d examples/coin/domain.pddl -p examples/coin/problem01.pddl -e
 - `-p` or `--problem`: Path to the PDDL problem file
 - `-e` or `--external`: Path to the external Python function file associated with the domain
 
+## Individual belief with hindsight
+
+The opt-in Python [individual belief model](docs/individual-jp.md) computes a
+perspective over an entire history, including nested individual beliefs.
+The search runner still uses the original evaluator. Run the property tests
+and replay the communication benchmarks from the repository root.
+
+```bash
+python -m unittest discover -s tests
+python tools/check_communication_privacy.py --individual-jp
+```
+
 ## Action costs in Python JPM
 
 In JPM's F-PDDL dialect, each action has an optional `:cost` field. Its value

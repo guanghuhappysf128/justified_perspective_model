@@ -127,3 +127,19 @@ history. The completed announcement then enters the history normally.
 The search runner still selects `EpistemicModel`, the original prefix-based
 implementation. To replay a fixed plan with the revised evaluator, pass the
 new model as the `epistemic_model` argument of `Problem`.
+
+## Verification
+
+Run `python -m unittest discover -s tests` from the repository root.
+The test suite compares both sweeps with a direct implementation of the
+definition on all 22,620 nonempty histories of length at most four for one
+display. It has four modes (hidden, peek, alarm and unknown) and three
+values (0, 1 and unknown). The tests check observation preservation,
+idempotence, first-level growth and the newest state. This is bounded
+evidence for the implementation. Each domain still has to satisfy the
+observation assumptions.
+
+The examples cover the private alarm, hindsight about a monitor, a Coin
+detour and full perspective rows in Corridor and Grapevine. Run
+`python tools/check_communication_privacy.py --individual-jp` for the full
+communication replay suite. Omit the flag to compare the legacy evaluator.
